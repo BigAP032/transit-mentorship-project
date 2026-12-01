@@ -1,0 +1,15 @@
+# PostgreSQL 16 in Docker.  Start: docker compose up -d   Stop: docker compose down
+services:
+  db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: hello
+      POSTGRES_DB: hello
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}  # read from the .env file
+    ports:
+      - "127.0.0.1:5433:5432"  # port 5433 on this PC -> PostgreSQL inside the container
+    volumes:
+      - pgdata:/var/lib/postgresql/data  # keeps the data when the container stops
+
+volumes:
+  pgdata:

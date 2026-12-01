@@ -1,0 +1,82 @@
+# Build plan until the end of 2026
+
+**Stack:** Python (FastAPI, SQLAlchemy 2.0, Pydantic v2, pytest), PostgreSQL 16 in Docker.
+**Mentor meetings:** every Wednesday at 15:00.
+**The API design** (what we are building towards) is in [API.md](API.md).
+
+## The approach: core first
+We build the parts that do the work first, then make them reachable over HTTP, then protect them:
+
+**classes (tables) → algorithm → simulation → requests → auth**
+
+Rules for every week:
+- The week ends with something that **runs**: a test, a script or an endpoint, shown at the meeting.
+- The core functions return exactly what `API.md` describes, so an endpoint only reads the input, calls the
+  function and returns the result.
+- Each piece goes straight into its own file in the standard layout (FastAPI's "Bigger Applications – Multiple
+  Files"). A file gets content only in the week its piece is built.
+- Tests pass, then commit.
+
+## Weekly schedule
+| Meeting | Build | Files | Show at the meeting |
+|---|---|---|---|
+| **Wed Nov 25** | 4 tables (Stop, Segment, Route, RouteStop), 3 sample stops, `GET /api/stops` | `db/database.py`, `db/models.py`, `routers/stops.py` | Stops listed from PostgreSQL |
+| **Wed Dec 2** | Lines 1 and 16 as sample data, graph, Dijkstra | `services/routing.py` (new) | Test: shortest travel time between two stops |
+| **Wed Dec 9** | ETA + delay calculation, simulation *step* (one tick = buses move 1 s) | `services/simulation.py` | Script printing buses moving tick by tick |
+| **Wed Dec 16** | **Requests:** GET endpoints, simulation loop running inside the server | `routers/*.py`, `schemas/transit.py` | **MVP:** live arrivals board at `GET /api/stops/{id}` |
+| **Wed Dec 23** *(flexible)* | POST / DELETE / PATCH (add stops, traffic jams) | `routers/*.py` | A traffic jam causes a delay |
+| **Wed Dec 30** *(flexible)* | HTTP Basic Auth on write endpoints + buffer | `core/security.py` | 401 without login, 201 with it |
+
+If a holiday cancels Dec 23 or Dec 30, that work moves to January. **The MVP on Dec 16 is the target that matters.**
+
+## How we ended up with this plan
+These are the challenges I ran into while making this plan, and how each one was settled.
+
+1. **I didn't know the usual process for building a service.**
+   - The common steps: design the API → walking skeleton → features → auth/config → core logic → hardening.
+   - `API.md` is the design and the hello world is the walking skeleton, so the next step was building features.
+2. **Picking an order.** Three options were compared:
+   - vertical slices (one feature fully working each week)
+   - layer by layer (all tables, then all schemas, …, tests last; little to show for weeks)
+   - the old 12-week plan (runs into January and adds a map page)
+
+   I proposed my own order: core first, then requests, then auth.
+3. **"Is core first naive?"** No, it's a recognised way to build software. It finds the hard part (Dijkstra and the
+   simulation) early, and the logic can be tested without a server. The two risks have fixes built into the plan:
+   - nothing to show over HTTP for a few weeks → show tests and scripts instead
+   - the simulation needs the server to run → build the step function first, wire the loop in on Dec 16
+4. **"Will this guarantee success?"** No order does. What makes it work:
+   - something runs every week
+   - scope stays small (the 17 endpoints in `API.md` are the ceiling)
+   - every piece can be explained to the mentor before moving on
+5. **"Is the API easy once the core exists?"** Yes, if the core returns what `API.md` describes: each endpoint is
+   about 3 lines. The non-trivial parts are running the simulation loop inside the server and letting requests read
+   buses while the loop moves them. That's why Dec 16 is reserved for them.
+6. **One file vs. the folder layout.** At first everything was going to stay in `main.py` and move later. That's not
+   how programmers usually work, and moving code mid-December would cost time.
+   - Decision: use the standard layout from now on, filling a file only when its piece exists.
+   - This keeps the Nov 18 lesson: the 7-file hello world was too much to explain at once.
+7. **6 meetings, with holidays unknown.** Dec 23 and Dec 30 are marked flexible. The plan aims for the MVP on Dec 16.
+8. **Something small for Nov 25.** `GET /api/stops` reading 3 stops from PostgreSQL: a real new endpoint, with little to explain.
+
+## Challenges still to come
+| When | Challenge | How we deal with it |
+|---|---|---|
+| Nov 25 → | **Changing a table later.** `create_all` only makes missing tables; it doesn't add a column to an existing one. | While building: drop and recreate the dev tables (ask first, the sample data is re-seeded). If it happens often, add Alembic (a migration tool; ask before installing). |
+| Nov 25 → | **Tests use the dev database.** Tests and manual tries share the same data. | Fine for now. Once tests start changing data (Dec 23), use a separate test database. |
+| Dec 2 | **No real Plovdiv data.** Plovdiv publishes no open transit data. | Real place names in English, made-up order and travel times, marked as sample data. |
+| Dec 2 | **Is Dijkstra correct?** | Test it on a tiny graph worked out by hand first (3–4 stops), then on lines 1 and 16. Segments are one-way; a two-way street is two segments. |
+| Dec 9 | **Testing something that changes every second.** | The step function takes the state and returns the next state, so a test runs 5 ticks and checks the exact positions. No real clock. |
+| Dec 16 | **Running the loop inside the server.** | FastAPI's lifespan starts one asyncio task. Buses live in memory, with no database query on every tick. |
+| Dec 16 | **Requests reading buses while the loop moves them.** | One process with one asyncio loop, so a request and a tick never run at the same moment. All bus state stays in one place. |
+| Dec 23 | **Graph out of date after adding/deleting a segment.** | Rebuild the graph from the database after every change, as `API.md` describes. |
+| Dec 30 | **Adding auth at the end.** | One `Depends(...)` per write endpoint. The password lives in `.env`, which I fill in myself. |
+| Any week | **A week runs late.** | Dec 30 is the buffer. Cut extras before cutting the MVP. |
+| Any week | **Explaining it to the mentor.** | Every file has one job, describable in one sentence. The finished build in `D:\Mentorship(demo)` is a reference, not something to copy blindly. |
+| Any week | **Scope creep** (map page, breakdowns, extra endpoints). | Not before 2027. Write ideas under "Ideas for later" in `API.md`. |
+
+## Calculation idea
+- The network is a graph: stops are nodes, segments are edges.
+- Segment time = `base_time_seconds * traffic_multiplier`
+- Time remaining = sum of the segment times on the shortest path to the stop (Dijkstra)
+- Delay = predicted arrival - scheduled arrival

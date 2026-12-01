@@ -1,0 +1,460 @@
+# API reference
+
+The requests the API accepts and an example response for each.
+
+**Status:** this file is the design. All 17 endpoints are built and tested in the demo build
+`D:\Mentorship(demo)`. In this repo (the step-by-step rebuild) only `GET /api/stops` is built so far.
+
+- Base URL while developing: `http://127.0.0.1:8000` (interactive page: `/docs`)
+- All bodies are JSON.
+- 🔒 = needs HTTP Basic Auth (username + password from `.env`). Reading is public, changing things is protected.
+- The paths and status codes follow Microsoft's [Web API design best practices](https://learn.microsoft.com/en-us/azure/architecture/best-practices/api-design).
+  Each change made to follow them has a **Why:** note under the endpoint.
+- The stop names in the examples come from the sample data: real Plovdiv places written in English, with made-up
+  line layouts and travel times.
+
+## Overview
+
+| # | Method | Path | What it does | Auth | Success | Errors |
+|---|---|---|---|---|---|---|
+| 1 | GET | `/api/stops` | List all stops | public | 200 | |
+| 2 | GET | `/api/stops/{stop_id}` | One stop with its live arrivals board | public | 200 | 404 |
+| 3 | GET | `/api/segments` | List all segments | public | 200 | |
+| 16 | GET | `/api/segments/{segment_id}` | One segment | public | 200 | 404 |
+| 4 | GET | `/api/routes` | List all routes | public | 200 | |
+| 5 | GET | `/api/routes/{route_id}` | One route with its stops, in order | public | 200 | 404 |
+| 6 | GET | `/api/buses?route_id=1` | Buses on the road right now | public | 200 | |
+| 17 | GET | `/api/buses/{bus_id}` | One bus | public | 200 | 404 |
+| 7 | POST | `/api/stops` | Add a stop | 🔒 | 201 | 401, 422 |
+| 8 | DELETE | `/api/stops/{stop_id}` | Delete a stop | 🔒 | 204 | 401, 404, 409 |
+| 9 | POST | `/api/segments` | Add a segment (graph edge) | 🔒 | 201 | 401, 404, 422 |
+| 10 | DELETE | `/api/segments/{segment_id}` | Delete a segment (street closed) | 🔒 | 204 | 401, 404 |
+| 11 | POST | `/api/routes` | Add a route (bus line) | 🔒 | 201 | 401, 404, 422 |
+| 12 | DELETE | `/api/routes/{route_id}` | Delete a route | 🔒 | 204 | 401, 404, 409 |
+| 13 | POST | `/api/buses` | Put a new bus on the road | 🔒 | 201 | 401, 404, 422 |
+| 14 | DELETE | `/api/buses/{bus_id}` | Take a bus off the road | 🔒 | 204 | 401, 404 |
+| 15 | PATCH | `/api/segments/{segment_id}` | Change the traffic on a segment | 🔒 | 200 | 401, 404, 422 |
+
+Numbers 1-15 are the original endpoints. 16 and 17 were added so that the `Location` header of #9 and #13 points
+to a URL that answers a GET (see the **Why:** notes there).
+
+---
+
+## Section A: Reading (GET, public)
+
+### 1. List all stops
+
+`GET /api/stops`
+
+Returns `200 OK`:
+```json
+[
+  { "id": 1, "name": "Central Railway Station" },
+  { "id": 3, "name": "Tsar Simeon Garden" }
+]
+```
+With no stops in the database it returns `[]`.
+
+### 2. One stop with its arrivals board
+
+`GET /api/stops/{stop_id}`
+
+Example: `GET /api/stops/3`
+
+Returns `200 OK`:
+```json
+{
+  "stop_id": 3,
+  "stop_name": "Tsar Simeon Garden",
+  "active_lines": ["1", "16", "26 (detouring)"],
+  "arrivals": [
+    {
+      "bus_id": 3,
+      "line_name": "16",
+      "eta_minutes": 1,
+      "eta_seconds": 115,
+      "delay_seconds": 0,
+      "is_detouring": false
+    },
+    {
+      "bus_id": 4,
+      "line_name": "26",
+      "eta_minutes": 5,
+      "eta_seconds": 342,
+      "delay_seconds": 75,
+      "is_detouring": true
+    }
+  ]
+}
+```
+- `eta_seconds`: seconds until the bus reaches this stop = the bus's `remaining_seconds` + the travel time of every
+  segment on its path to this stop + the wait at every stop in between (15 s, or 30 s in heavy traffic).
+- `eta_minutes`: the same time in whole minutes, rounded down (115 s = 1 min).
+- `delay_seconds`: `max(0, eta_seconds - scheduled_eta_seconds)`. The scheduled time is the same trip with no
+  traffic (base times) and 15 s at every route stop, along the route's own stops. So it is the delay **from now on**:
+  it does not remember delay the bus built up earlier.
+- `is_detouring`: the bus reaches this stop by another way than the direct segment of its route, because that
+  segment is closed or so jammed that another way is faster.
+- `active_lines`: the lines whose route stops here, sorted like numbers, plus `"<line> (detouring)"` for lines whose
+  buses pass this stop only because of a detour.
+- A bus standing at this stop is listed with `eta_seconds: 0`.
+- `arrivals` is sorted by `eta_seconds`, soonest first. Only buses that will reach the stop before the end of their
+  current direction are listed.
+- Returns `404` if the stop does not exist.
+
+> **Why:** the path was `/api/stops/{stop_id}/eta`. The guidelines say a URI should name a resource (a noun), and "eta" is
+> a calculated value, not a resource. The stop is the resource, so `GET /api/stops/{stop_id}` returns the stop together
+> with its arrivals. The same URI is also used by `DELETE` (#8), so one stop has one address.
+
+### 3. List all segments
+
+`GET /api/segments`
+
+Returns `200 OK`:
+```json
+[
+  {
+    "id": 7,
+    "from_stop_id": 3,
+    "to_stop_id": 4,
+    "base_time_seconds": 60,
+    "traffic_multiplier": 1.0,
+    "current_traversal_seconds": 60
+  }
+]
+```
+`current_traversal_seconds` = `round(base_time_seconds * traffic_multiplier)`, at least 1. It is calculated, not stored.
+Python's `round()` sends .5 to the nearest even number (`22.5` → `22`).
+
+### 16. One segment
+
+`GET /api/segments/{segment_id}`
+
+Returns `200 OK` with one segment in the same shape as #3. Returns `404` if the segment does not exist.
+
+> **Why:** added. `POST /api/segments` (#9) answers with `Location: /api/segments/{id}`. The guidelines say that
+> header holds the URI of the new resource, so a GET on that URI should work. Without this endpoint it answered
+> `405 Method Not Allowed`.
+
+### 4. List all routes
+
+`GET /api/routes`
+
+Returns `200 OK`:
+```json
+[
+  { "route_id": 1, "line_name": "1", "total_stops": 7 },
+  { "route_id": 3, "line_name": "16", "total_stops": 6 }
+]
+```
+
+### 5. One route with its stops, in order
+
+`GET /api/routes/{route_id}`
+
+Example: `GET /api/routes/3`
+
+Returns `200 OK`:
+```json
+{
+  "route_id": 3,
+  "line_name": "16",
+  "stops": [
+    { "stop_order": 1, "stop_id": 20, "stop_name": "St. George University Hospital" },
+    { "stop_order": 2, "stop_id": 3, "stop_name": "Tsar Simeon Garden" },
+    { "stop_order": 3, "stop_id": 4, "stop_name": "Central Square" }
+  ]
+}
+```
+Returns `404` if the route does not exist.
+
+> **Why:** the path was `/api/routes/{route_id}/stops`. The guidelines organise URIs as collection (`/routes`) and item
+> (`/routes/1`). There was no URI for one route on its own, even though `DELETE /api/routes/{route_id}` (#12) uses it.
+> The ordered stops are part of what a route is, so they belong in the route's own response. This matches #2.
+
+### 6. Buses on the road right now
+
+`GET /api/buses?route_id=1`
+
+`route_id` is an optional filter. Without it, all buses are returned. A `route_id` with no buses returns `[]`.
+
+Returns `200 OK`:
+```json
+[
+  {
+    "bus_id": 1,
+    "route_id": 1,
+    "line_name": "1",
+    "status": "MOVING",
+    "direction": 1,
+    "trips_remaining": 10,
+    "current_stop_id": null,
+    "current_segment_id": 1,
+    "from_stop_name": "Kyuchuk Parizh",
+    "to_stop_name": "South Bus Station",
+    "remaining_seconds_on_segment": 145
+  },
+  {
+    "bus_id": 6,
+    "route_id": 1,
+    "line_name": "1",
+    "status": "AT_STOP",
+    "direction": 1,
+    "trips_remaining": 10,
+    "current_stop_id": 16,
+    "current_segment_id": null,
+    "from_stop_name": "Kyuchuk Parizh",
+    "to_stop_name": "South Bus Station",
+    "remaining_seconds_on_segment": null
+  }
+]
+```
+- `status`: `MOVING` (driving a segment) or `AT_STOP` (waiting at a stop). There is no `BROKEN` status; a bus is taken
+  off the road with `DELETE /api/buses/{bus_id}` (#14).
+- `direction`: `1` = from the first stop to the last stop, `-1` = back.
+- `trips_remaining`: single trips left in the bus's shift (starts at 10 = 5 there + 5 back).
+- `MOVING`: `current_segment_id`, `from_stop_name` / `to_stop_name` of that segment and
+  `remaining_seconds_on_segment` are set; `current_stop_id` is `null`.
+- `AT_STOP`: `current_stop_id` is set, `from_stop_name` is the stop it stands at, `to_stop_name` is the route stop it
+  drives to next; `current_segment_id` and `remaining_seconds_on_segment` are `null`.
+
+> **Why:** the `route_id` filter stays in the query string, which is how the guidelines say to filter a collection.
+
+### 17. One bus
+
+`GET /api/buses/{bus_id}`
+
+Returns `200 OK` with one bus in the same shape as #6. Returns `404` if there is no such bus (or its shift ended).
+
+> **Why:** added, for the same reason as #16: `POST /api/buses` (#13) answers with `Location: /api/buses/{bus_id}`.
+
+---
+
+## Section B: Building the network (POST / DELETE, 🔒)
+
+### 7. Add a stop
+
+`POST /api/stops`
+
+Request body:
+```json
+{
+  "name": "Plovdiv Airport"
+}
+```
+Returns `201 Created` with the header `Location: /api/stops/21`:
+```json
+{
+  "id": 21,
+  "name": "Plovdiv Airport"
+}
+```
+- Spaces at the start and end of `name` are removed. Then it must be 1-100 characters, so `""` and `"   "` are `422`.
+
+> **Why:** the `Location` header was added. The guidelines say a `201` response includes the URI of the new resource
+> in the `Location` header, so the client knows where to find it without building the URI itself.
+> The same applies to every POST below (#9, #11, #13).
+
+### 8. Delete a stop
+
+`DELETE /api/stops/{stop_id}`
+
+Returns `204 No Content` with an empty body. The in-memory graph is updated at once.
+
+Returns `404` if the stop does not exist, `409` if a segment or a route still uses it, or a bus stands at it or drives
+to it.
+
+> **Why:** this returned `200` with a message before. The guidelines list `204 No Content` for a successful delete:
+> the resource is gone, so there is nothing to send back. The same applies to every DELETE below (#10, #12, #14).
+
+### 9. Add a segment (an edge in the graph)
+
+`POST /api/segments`
+
+Request body:
+```json
+{
+  "from_stop_id": 3,
+  "to_stop_id": 4,
+  "base_time_seconds": 60,
+  "traffic_multiplier": 1.0
+}
+```
+Returns `201 Created` with the header `Location: /api/segments/61`:
+```json
+{
+  "id": 61,
+  "from_stop_id": 3,
+  "to_stop_id": 4,
+  "base_time_seconds": 60,
+  "traffic_multiplier": 1.0,
+  "current_traversal_seconds": 60
+}
+```
+- A segment is one-way. A two-way street is two segments.
+- `traffic_multiplier` is optional (default `1.0`).
+- Returns `404` if either stop does not exist.
+- Returns `422` if `base_time_seconds` is not above 0, `traffic_multiplier` is outside 0.1-20.0,
+  `from_stop_id` equals `to_stop_id` (a self-loop), or the body has an unknown field.
+
+### 10. Delete a segment
+
+`DELETE /api/segments/{segment_id}`
+
+Simulates a street closed for repairs. The segment is removed from the in-memory graph at once, so Dijkstra routes the
+next buses around it. A bus already driving on it finishes it.
+
+Returns `204 No Content` with an empty body. Returns `404` if the segment does not exist.
+
+### 11. Add a route (a bus line)
+
+`POST /api/routes`
+
+Request body, the line name and the stop ids in driving order:
+```json
+{
+  "line_name": "16",
+  "stop_ids": [20, 3, 4, 5, 7, 8]
+}
+```
+Returns `201 Created` with the header `Location: /api/routes/3`:
+```json
+{
+  "route_id": 3,
+  "line_name": "16",
+  "total_stops": 6,
+  "stop_ids": [20, 3, 4, 5, 7, 8]
+}
+```
+- Returns `404` if any stop id does not exist.
+- Returns `422` if `line_name` is blank or longer than 50 characters, there are fewer than 2 stops, or a stop appears
+  more than once.
+
+### 12. Delete a route
+
+`DELETE /api/routes/{route_id}`
+
+Returns `204 No Content` with an empty body.
+
+Returns `404` if the route does not exist, `409` if a bus is still driving on the route.
+
+Note: the dispatcher keeps 5 buses on every route, so a route in service always answers `409`. To delete it, delete
+its buses (#14) and then the route before the next dispatch (at most 120 s later).
+
+---
+
+## Section C: Live simulation and traffic control (POST / PATCH / DELETE, 🔒)
+
+### 13. Put a new bus on the road
+
+`POST /api/buses`
+
+Request body:
+```json
+{
+  "route_id": 1
+}
+```
+Returns `201 Created` with the header `Location: /api/buses/26`. The bus is created in memory at the first stop of its
+route, where it waits 15 s like at any stop. The body has the same shape as #6:
+```json
+{
+  "bus_id": 26,
+  "route_id": 1,
+  "line_name": "1",
+  "status": "AT_STOP",
+  "direction": 1,
+  "trips_remaining": 10,
+  "current_stop_id": 16,
+  "current_segment_id": null,
+  "from_stop_name": "Kyuchuk Parizh",
+  "to_stop_name": "South Bus Station",
+  "remaining_seconds_on_segment": null
+}
+```
+Returns `404` if the route does not exist.
+
+### 14. Take a bus off the road
+
+`DELETE /api/buses/{bus_id}`
+
+Returns `204 No Content` with an empty body. Returns `404` if the bus does not exist.
+The dispatcher replaces it at its next round (fixed fleet).
+
+### 15. Change the traffic on a segment (traffic jam)
+
+`PATCH /api/segments/{segment_id}`
+
+Request body, only the fields that change:
+```json
+{
+  "traffic_multiplier": 2.5
+}
+```
+Returns `200 OK` with the updated segment:
+```json
+{
+  "id": 7,
+  "from_stop_id": 3,
+  "to_stop_id": 4,
+  "base_time_seconds": 60,
+  "traffic_multiplier": 2.5,
+  "current_traversal_seconds": 150
+}
+```
+Returns `404` if the segment does not exist, `422` if `traffic_multiplier` is outside 0.1-20.0.
+The database and the in-memory graph change at once. A bus already on the segment keeps the time it started with.
+
+> **Why:** the path was `/api/segments/{segment_id}/traffic`. The guidelines say PATCH is sent to the URI of the
+> resource itself, and the body lists only the fields to change (a "merge patch"). `traffic` is a field of the segment,
+> not a separate resource. The response is the same shape as the segment in #3 and #9, so the client reads one format.
+
+---
+
+## Simulation rules
+
+| Rule | Value |
+|---|---|
+| Clock | one tick per second (asyncio background task) |
+| Segment time | `round(base_time_seconds * traffic_multiplier)`, at least 1 s |
+| Wait at an intermediate stop | 15 s; 30 s ("rush hour") if the segment just driven or the next one has `traffic_multiplier > 1.0` |
+| Rest at the end of the line | 60 s, then the bus drives back (`direction` flips) |
+| Shift | 10 single trips (5 there + 5 back), then the bus leaves the road |
+| Path between two route stops | Dijkstra on `current_traversal_seconds`; on a tie the path with fewer segments wins |
+| Detour | the chosen path between two route stops is not the direct segment |
+| No path at all | the bus waits at its stop and tries again every second |
+| Dispatcher | 5 buses per route; 1 bus per route at startup, then 1 more every 120 s until there are 5 |
+
+## Error responses
+
+Every error uses the same shape (FastAPI's default):
+```json
+{ "detail": "Stop 99 not found" }
+```
+
+| Status | When |
+|---|---|
+| `401 Unauthorized` | A 🔒 endpoint was called with no login or a wrong one. The reply carries the header `WWW-Authenticate: Basic`. |
+| `404 Not Found` | The id in the path or body does not exist. |
+| `409 Conflict` | The request clashes with the current state, e.g. deleting a stop that a route still uses. |
+| `422 Unprocessable Entity` | The body breaks a rule, e.g. a blank `name`, `base_time_seconds` of 0, or a self-loop. FastAPI sends this by itself. |
+
+## Where the data lives
+
+| Data | Stored in | Survives a restart? |
+|---|---|---|
+| Stops, segments, routes | PostgreSQL 16 in Docker (named volume `pgdata`) | yes |
+| Graph (adjacency list) | memory, rebuilt from the database at startup and after every change | rebuilt |
+| Buses and their positions | memory only | no (the dispatcher sends new ones) |
+
+## Ideas for later (not built)
+
+**Breakdowns.** A `BROKEN` status (`PATCH /api/buses/{bus_id}` with `{ "status": "BROKEN" }`): the bus stops, its trip
+is not covered, and the next bus on the line shows a notice like "The previous bus broke down, this is the next one".
+The fixed fleet (5 per route) and the headway dispatcher that this needs are built.
+
+## Open questions for the mentor
+
+1. `active_lines` mixes a name and a note in one string (`"16 (detouring)"`). Would a list of objects like `{ "line_name": "16", "is_detouring": true }` be cleaner?
+2. Should deleting a stop that is still in use be refused (`409`), or should it also delete the segments and route entries that use it?
+3. Is one shared admin login enough for Basic Auth, or should there be user accounts?

@@ -1,0 +1,21 @@
+# Python
+__pycache__/
+.venv/
+*.pyc
+.pytest_cache/
+
+# SQLite database file (created when the server runs, never commit)
+transit.db
+
+# Secrets (never commit)
+.env
+
+# Editor
+.vscode/settings.json
+
+# Claude Code instructions (local only, never commit)
+CLAUDE.md
+
+# Claude brain vault and local Claude settings (local only, never commit)
+brain/
+.claude/settings.local.json

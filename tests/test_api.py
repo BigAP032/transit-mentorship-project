@@ -1,0 +1,26 @@
+"""Tests for the API. Run from the project folder with: pytest
+
+PostgreSQL must be running first: docker compose up -d
+"""
+
+from fastapi.testclient import TestClient
+
+from app.main import app
+
+# TestClient calls the API directly, without starting a real server.
+client = TestClient(app)
+
+
+def test_hello_returns_hello_world():
+    """GET /api/hello answers 200 OK with the message read from PostgreSQL."""
+    response = client.get("/api/hello")
+    assert response.status_code == 200
+    assert response.json()["text"] == "Hello, World!"
+
+
+def test_list_stops_returns_sample_stops():
+    """GET /api/stops answers 200 OK with the 3 sample stops, in id order."""
+    response = client.get("/api/stops")
+    assert response.status_code == 200
+    names = [stop["name"] for stop in response.json()]
+    assert names == ["Central Railway Station", "Tsar Simeon Garden", "Central Square"]
