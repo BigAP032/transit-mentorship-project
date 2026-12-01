@@ -3,7 +3,7 @@
 A REST API for Plovdiv passengers: ask for a bus stop and get how long until the next bus arrives and how late it is.
 Bus data is **simulated** (Plovdiv does not publish open transit data). Lines covered: **1** and **16**.
 
-**Current stage:** the 4 transit tables (stops, segments, routes, route stops) exist in PostgreSQL. `GET /api/stops` lists the 3 sample stops, and `GET /api/hello` still reads "Hello, World!".
+**Current stage:** the 4 transit tables (stops, segments, routes, route stops) exist in PostgreSQL. The sample data is part of lines 1 and 16 (20 real stops, made-up travel times). Dijkstra finds the fastest path between two stops (`app/services/routing.py`, tests only, no endpoint yet). `GET /api/stops` lists the stops, and `GET /api/hello` still reads "Hello, World!".
 
 ## Tech stack
 - **Python (app/)**: FastAPI web server, SQLAlchemy 2.0 ORM, Pydantic v2, pytest

@@ -19,8 +19,10 @@ def test_hello_returns_hello_world():
 
 
 def test_list_stops_returns_sample_stops():
-    """GET /api/stops answers 200 OK with the 3 sample stops, in id order."""
+    """GET /api/stops answers 200 OK with the 20 sample stops, in id order."""
     response = client.get("/api/stops")
     assert response.status_code == 200
-    names = [stop["name"] for stop in response.json()]
-    assert names == ["Central Railway Station", "Tsar Simeon Garden", "Central Square"]
+    stops = response.json()
+    assert [stop["id"] for stop in stops] == list(range(1, 21))
+    assert stops[0]["name"] == "kv. Yuzhen"
+    assert stops[19]["name"] == "Central Railway Station"

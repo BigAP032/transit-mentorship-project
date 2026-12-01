@@ -15,7 +15,8 @@ D:\Mentorship\
 │   ├── db/                     Everything about the database
 │   │   ├── __init__.py
 │   │   ├── database.py         The connection to PostgreSQL
-│   │   └── models.py           The tables
+│   │   ├── models.py           The tables
+│   │   └── seed.py             The sample data: part of lines 1 and 16
 │   ├── routers/                The endpoints (URLs), one file per resource
 │   │   ├── __init__.py
 │   │   ├── buses.py            /api/buses: buses on the road, add or remove a bus
@@ -27,7 +28,8 @@ D:\Mentorship\
 │   │   └── transit.py          Request and response models for every resource
 │   └── services/               Logic that is not an endpoint
 │       ├── __init__.py
-│       └── simulation.py       Moving buses and arrival times (Dijkstra)
+│       ├── routing.py          The graph and Dijkstra (fastest path)
+│       └── simulation.py       Moving buses and arrival times
 ├── docs/                       Plans and documentation, no code
 │   ├── API.md                  Every endpoint with example requests and responses
 │   ├── FOLDER_STRUCTURE.md     This tree without the explanations
@@ -36,7 +38,9 @@ D:\Mentorship\
 │   └── WEEK1.md                The week 1 checklist
 ├── tests/                      Automated tests, kept outside app/
 │   ├── __init__.py             Lets pytest import the app package
-│   └── test_api.py             Tests for the endpoints
+│   ├── test_api.py             Tests for the endpoints
+│   ├── test_routing.py         Tests for Dijkstra on a small graph (no database)
+│   └── test_sample_data.py     Tests for lines 1 and 16 from PostgreSQL
 ├── .env.example                Template for .env: the setting names, no passwords
 ├── .gitignore                  Files Git must never save (secrets, caches)
 ├── check_secrets.py            Run before a commit: checks no secret is about to be saved
@@ -98,10 +102,12 @@ are helper scripts. None of them is part of the server code, so they live next t
 
 ## Current state
 
-Week of Nov 25 (see `docs/PLAN.md`): the first real files are filled.
+Week of Dec 2 (see `docs/PLAN.md`): these files are filled.
 - `app/db/database.py`: the connection
 - `app/db/models.py`: the 4 transit tables plus the hello world's `messages`
+- `app/db/seed.py`: the sample data for lines 1 and 16
 - `app/routers/stops.py`: `GET /api/stops`
+- `app/services/routing.py`: the graph and Dijkstra
 
 `app/main.py` creates the tables, adds the sample data, plugs in the stops router and
 still holds `GET /api/hello`.
