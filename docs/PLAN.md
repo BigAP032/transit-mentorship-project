@@ -21,7 +21,7 @@ Rules for every week:
 | Meeting | Build | Files | Show at the meeting |
 |---|---|---|---|
 | **Wed Nov 25** | 4 tables (Stop, Segment, Route, RouteStop), 3 sample stops, `GET /api/stops` | `db/database.py`, `db/models.py`, `routers/stops.py` | Stops listed from PostgreSQL |
-| **Wed Dec 2** | Lines 1 and 16 as sample data, graph, Dijkstra | `services/routing.py` (new) | Test: shortest travel time between two stops |
+| **Wed Dec 2** | Lines 1 and 16 as sample data, graph, Dijkstra | `db/seed.py`, `services/routing.py` (both new) | Test: shortest travel time between two stops |
 | **Wed Dec 9** | ETA + delay calculation, simulation *step* (one tick = buses move 1 s) | `services/simulation.py` | Script printing buses moving tick by tick |
 | **Wed Dec 16** | **Requests:** GET endpoints, simulation loop running inside the server | `routers/*.py`, `schemas/transit.py` | **MVP:** live arrivals board at `GET /api/stops/{id}` |
 | **Wed Dec 23** *(flexible)* | POST / DELETE / PATCH (add stops, traffic jams) | `routers/*.py` | A traffic jam causes a delay |
@@ -64,7 +64,7 @@ These are the challenges I ran into while making this plan, and how each one was
 |---|---|---|
 | Nov 25 → | **Changing a table later.** `create_all` only makes missing tables; it doesn't add a column to an existing one. | While building: drop and recreate the dev tables (ask first, the sample data is re-seeded). If it happens often, add Alembic (a migration tool; ask before installing). |
 | Nov 25 → | **Tests use the dev database.** Tests and manual tries share the same data. | Fine for now. Once tests start changing data (Dec 23), use a separate test database. |
-| Dec 2 | **No real Plovdiv data.** Plovdiv publishes no open transit data. | Real place names in English, made-up order and travel times, marked as sample data. |
+| Dec 2 | **No real Plovdiv data.** Plovdiv publishes no open transit data. | Real stop names (in English) and order for part of lines 1 and 16. Made-up travel times, marked as sample data. |
 | Dec 2 | **Is Dijkstra correct?** | Test it on a tiny graph worked out by hand first (3–4 stops), then on lines 1 and 16. Segments are one-way; a two-way street is two segments. |
 | Dec 9 | **Testing something that changes every second.** | The step function takes the state and returns the next state, so a test runs 5 ticks and checks the exact positions. No real clock. |
 | Dec 16 | **Running the loop inside the server.** | FastAPI's lifespan starts one asyncio task. Buses live in memory, with no database query on every tick. |

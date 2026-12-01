@@ -10,8 +10,8 @@ The requests the API accepts and an example response for each.
 - 🔒 = needs HTTP Basic Auth (username + password from `.env`). Reading is public, changing things is protected.
 - The paths and status codes follow Microsoft's [Web API design best practices](https://learn.microsoft.com/en-us/azure/architecture/best-practices/api-design).
   Each change made to follow them has a **Why:** note under the endpoint.
-- The stop names in the examples come from the sample data: real Plovdiv places written in English, with made-up
-  line layouts and travel times.
+- The stops, segments and lines in the examples match the sample data (`app/db/seed.py`): part of lines 1 and 16,
+  with real stop names and order, and made-up travel times. New items, buses and traffic are only examples.
 
 ## Overview
 
@@ -49,8 +49,8 @@ to a URL that answers a GET (see the **Why:** notes there).
 Returns `200 OK`:
 ```json
 [
-  { "id": 1, "name": "Central Railway Station" },
-  { "id": 3, "name": "Tsar Simeon Garden" }
+  { "id": 1, "name": "kv. Yuzhen" },
+  { "id": 2, "name": "Yuzhen Polah" }
 ]
 ```
 With no stops in the database it returns `[]`.
@@ -59,17 +59,17 @@ With no stops in the database it returns `[]`.
 
 `GET /api/stops/{stop_id}`
 
-Example: `GET /api/stops/3`
+Example: `GET /api/stops/4`
 
 Returns `200 OK`:
 ```json
 {
-  "stop_id": 3,
-  "stop_name": "Tsar Simeon Garden",
-  "active_lines": ["1", "16", "26 (detouring)"],
+  "stop_id": 4,
+  "stop_name": "Asen Hristoforov St",
+  "active_lines": ["1", "16"],
   "arrivals": [
     {
-      "bus_id": 3,
+      "bus_id": 2,
       "line_name": "16",
       "eta_minutes": 1,
       "eta_seconds": 115,
@@ -77,12 +77,12 @@ Returns `200 OK`:
       "is_detouring": false
     },
     {
-      "bus_id": 4,
-      "line_name": "26",
+      "bus_id": 1,
+      "line_name": "1",
       "eta_minutes": 5,
-      "eta_seconds": 342,
+      "eta_seconds": 300,
       "delay_seconds": 75,
-      "is_detouring": true
+      "is_detouring": false
     }
   ]
 }
@@ -94,7 +94,8 @@ Returns `200 OK`:
   traffic (base times) and 15 s at every route stop, along the route's own stops. So it is the delay **from now on**:
   it does not remember delay the bus built up earlier.
 - `is_detouring`: the bus reaches this stop by another way than the direct segment of its route, because that
-  segment is closed or so jammed that another way is faster.
+  segment is closed or so jammed that another way is faster. The sample data has only one way between any two
+  stops, so it has no detours.
 - `active_lines`: the lines whose route stops here, sorted like numbers, plus `"<line> (detouring)"` for lines whose
   buses pass this stop only because of a detour.
 - A bus standing at this stop is listed with `eta_seconds: 0`.
@@ -115,8 +116,8 @@ Returns `200 OK`:
 [
   {
     "id": 7,
-    "from_stop_id": 3,
-    "to_stop_id": 4,
+    "from_stop_id": 4,
+    "to_stop_id": 5,
     "base_time_seconds": 60,
     "traffic_multiplier": 1.0,
     "current_traversal_seconds": 60
@@ -143,8 +144,8 @@ Returns `200 OK` with one segment in the same shape as #3. Returns `404` if the 
 Returns `200 OK`:
 ```json
 [
-  { "route_id": 1, "line_name": "1", "total_stops": 7 },
-  { "route_id": 3, "line_name": "16", "total_stops": 6 }
+  { "route_id": 1, "line_name": "1", "total_stops": 12 },
+  { "route_id": 2, "line_name": "16", "total_stops": 12 }
 ]
 ```
 
@@ -152,17 +153,17 @@ Returns `200 OK`:
 
 `GET /api/routes/{route_id}`
 
-Example: `GET /api/routes/3`
+Example: `GET /api/routes/2`
 
-Returns `200 OK`:
+Returns `200 OK` (only the first 3 of the 12 stops are shown here):
 ```json
 {
-  "route_id": 3,
+  "route_id": 2,
   "line_name": "16",
   "stops": [
-    { "stop_order": 1, "stop_id": 20, "stop_name": "St. George University Hospital" },
-    { "stop_order": 2, "stop_id": 3, "stop_name": "Tsar Simeon Garden" },
-    { "stop_order": 3, "stop_id": 4, "stop_name": "Central Square" }
+    { "stop_order": 1, "stop_id": 13, "stop_name": "kv. Yuzhen (Last stop)" },
+    { "stop_order": 2, "stop_id": 1, "stop_name": "kv. Yuzhen" },
+    { "stop_order": 3, "stop_id": 2, "stop_name": "Yuzhen Polah" }
   ]
 }
 ```
@@ -190,21 +191,21 @@ Returns `200 OK`:
     "trips_remaining": 10,
     "current_stop_id": null,
     "current_segment_id": 1,
-    "from_stop_name": "Kyuchuk Parizh",
-    "to_stop_name": "South Bus Station",
-    "remaining_seconds_on_segment": 145
+    "from_stop_name": "kv. Yuzhen",
+    "to_stop_name": "Yuzhen Polah",
+    "remaining_seconds_on_segment": 45
   },
   {
-    "bus_id": 6,
+    "bus_id": 3,
     "route_id": 1,
     "line_name": "1",
     "status": "AT_STOP",
     "direction": 1,
     "trips_remaining": 10,
-    "current_stop_id": 16,
+    "current_stop_id": 1,
     "current_segment_id": null,
-    "from_stop_name": "Kyuchuk Parizh",
-    "to_stop_name": "South Bus Station",
+    "from_stop_name": "kv. Yuzhen",
+    "to_stop_name": "Yuzhen Polah",
     "remaining_seconds_on_segment": null
   }
 ]
@@ -274,18 +275,18 @@ to it.
 Request body:
 ```json
 {
-  "from_stop_id": 3,
-  "to_stop_id": 4,
+  "from_stop_id": 4,
+  "to_stop_id": 5,
   "base_time_seconds": 60,
   "traffic_multiplier": 1.0
 }
 ```
-Returns `201 Created` with the header `Location: /api/segments/61`:
+Returns `201 Created` with the header `Location: /api/segments/39`:
 ```json
 {
-  "id": 61,
-  "from_stop_id": 3,
-  "to_stop_id": 4,
+  "id": 39,
+  "from_stop_id": 4,
+  "to_stop_id": 5,
   "base_time_seconds": 60,
   "traffic_multiplier": 1.0,
   "current_traversal_seconds": 60
@@ -314,7 +315,7 @@ Request body, the line name and the stop ids in driving order:
 ```json
 {
   "line_name": "16",
-  "stop_ids": [20, 3, 4, 5, 7, 8]
+  "stop_ids": [13, 1, 2, 3, 4, 14]
 }
 ```
 Returns `201 Created` with the header `Location: /api/routes/3`:
@@ -323,7 +324,7 @@ Returns `201 Created` with the header `Location: /api/routes/3`:
   "route_id": 3,
   "line_name": "16",
   "total_stops": 6,
-  "stop_ids": [20, 3, 4, 5, 7, 8]
+  "stop_ids": [13, 1, 2, 3, 4, 14]
 }
 ```
 - Returns `404` if any stop id does not exist.
@@ -355,20 +356,20 @@ Request body:
   "route_id": 1
 }
 ```
-Returns `201 Created` with the header `Location: /api/buses/26`. The bus is created in memory at the first stop of its
+Returns `201 Created` with the header `Location: /api/buses/11`. The bus is created in memory at the first stop of its
 route, where it waits 15 s like at any stop. The body has the same shape as #6:
 ```json
 {
-  "bus_id": 26,
+  "bus_id": 11,
   "route_id": 1,
   "line_name": "1",
   "status": "AT_STOP",
   "direction": 1,
   "trips_remaining": 10,
-  "current_stop_id": 16,
+  "current_stop_id": 1,
   "current_segment_id": null,
-  "from_stop_name": "Kyuchuk Parizh",
-  "to_stop_name": "South Bus Station",
+  "from_stop_name": "kv. Yuzhen",
+  "to_stop_name": "Yuzhen Polah",
   "remaining_seconds_on_segment": null
 }
 ```
@@ -395,8 +396,8 @@ Returns `200 OK` with the updated segment:
 ```json
 {
   "id": 7,
-  "from_stop_id": 3,
-  "to_stop_id": 4,
+  "from_stop_id": 4,
+  "to_stop_id": 5,
   "base_time_seconds": 60,
   "traffic_multiplier": 2.5,
   "current_traversal_seconds": 150
