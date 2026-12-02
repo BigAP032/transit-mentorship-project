@@ -8,7 +8,6 @@ Bus data is **simulated** (Plovdiv does not publish open transit data). Lines co
 ## Tech stack
 - **Python (app/)**: FastAPI web server, SQLAlchemy 2.0 ORM, Pydantic v2, pytest
 - **Database**: PostgreSQL 16 in Docker (`docker-compose.yml`), sync driver psycopg 3
-- **HTML/JS (web/)**: the page passengers see, map via Leaflet + OpenStreetMap (coming weeks 7-8)
 
 ## Set up (once)
 ```
