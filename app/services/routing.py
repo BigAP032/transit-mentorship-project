@@ -9,11 +9,13 @@ def segment_seconds(segment):
 
 
 # Builds the graph: {from_stop_id: [(to_stop_id, seconds), ...]}
-def build_graph(segments):
+# with_traffic=False uses the base times, as if no street had any traffic.
+def build_graph(segments, with_traffic=True):
     graph = {}
     for segment in segments:
+        seconds = segment_seconds(segment) if with_traffic else segment.base_time_seconds
         neighbours = graph.setdefault(segment.from_stop_id, [])
-        neighbours.append((segment.to_stop_id, segment_seconds(segment)))
+        neighbours.append((segment.to_stop_id, seconds))
     return graph
 
 

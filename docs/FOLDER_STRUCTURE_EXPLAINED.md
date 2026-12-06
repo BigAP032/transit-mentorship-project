@@ -46,14 +46,16 @@ D:\Mentorship\
 │   ├── __init__.py             Lets pytest import the app package
 │   ├── test_api.py             Tests for the endpoints
 │   ├── test_routing.py         Tests for Dijkstra on a small graph (no database)
-│   └── test_sample_data.py     Tests for lines 1 and 16 from PostgreSQL
+│   ├── test_sample_data.py     Tests for lines 1 and 16 from PostgreSQL
+│   └── test_simulation.py      Tests for the moving buses, ETA and delay (no database)
 ├── .env.example                Template for .env: the setting names, no passwords
 ├── .gitignore                  Files Git must never save (secrets, caches)
 ├── check_secrets.py            Run before a commit: checks no secret is about to be saved
 ├── docker-compose.yml          Starts PostgreSQL 16 in Docker
 ├── load_env.py                 Reads the secrets from .env
 ├── README.md                   What the project is and how to run it
-└── requirements.txt            The Python packages the project needs
+├── requirements.txt            The Python packages the project needs
+└── run_simulation.py           Prints the buses moving, second by second (the demo)
 ```
 
 ## Why it is split this way
@@ -96,8 +98,8 @@ routers means it can be tested by calling it directly.
 `ModuleNotFoundError: No module named 'app'` (checked on 2026-11-18).
 
 **The files at the root work on the whole project.** `docker-compose.yml` starts the
-database, `.env.example` lists the settings, and `check_secrets.py` and `load_env.py`
-are helper scripts. None of them is part of the server code, so they live next to `README.md`.
+database, `.env.example` lists the settings, and `check_secrets.py`, `load_env.py` and
+`run_simulation.py` are helper scripts. None of them is part of the server code, so they live next to `README.md`.
 
 ## Not in Git (on your PC only)
 
@@ -110,20 +112,23 @@ are helper scripts. None of them is part of the server code, so they live next t
 
 ## Current state
 
-Week of Dec 2 (see `docs/PLAN.md`): these files are filled.
+Week of Dec 9 (see `docs/PLAN.md`): these files are filled.
 - `app/db/database.py`: the connection
 - `app/models/`: the 4 transit tables plus the hello world's `messages`, one file each
 - `app/db/seed.py`: the sample data for lines 1 and 16
 - `app/routers/stops.py`: `GET /api/stops`
+- `app/routers/segments.py`: `GET /api/segments`, `GET` and `PATCH /api/segments/{segment_id}`
+- `app/routers/routes.py`: `GET /api/routes`, `GET /api/routes/{route_id}`
+- `app/schemas/transit.py`: the body of the PATCH request
 - `app/services/routing.py`: the graph and Dijkstra
+- `app/services/simulation.py`: the moving buses, ETA and delay
+- `run_simulation.py`: the demo script
 
-`app/main.py` creates the tables, adds the sample data, plugs in the stops router and
-still holds `GET /api/hello`.
+`app/main.py` creates the tables, adds the sample data, plugs in the stops, segments and
+routes routers, and still holds `GET /api/hello`.
 
 Every file of the finished layout is in place. These files are still empty and get their
 code in the step that needs it:
 
 - `app/core/__init__.py`, `app/core/config.py`, `app/core/security.py`
-- `app/routers/buses.py`, `app/routers/routes.py`, `app/routers/segments.py`
-- `app/schemas/transit.py`
-- `app/services/simulation.py`
+- `app/routers/buses.py`

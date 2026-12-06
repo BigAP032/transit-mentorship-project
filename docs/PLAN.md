@@ -22,9 +22,9 @@ Rules for every week:
 |---|---|---|---|
 | **Wed Nov 25** | 4 tables (Stop, Segment, Route, RouteStop), 3 sample stops, `GET /api/stops` | `db/database.py`, `db/models.py`, `routers/stops.py` | Stops listed from PostgreSQL |
 | **Wed Dec 2** | Lines 1 and 16 as sample data, graph, Dijkstra | `db/seed.py`, `services/routing.py` (both new) | Test: shortest travel time between two stops |
-| **Wed Dec 9** | ETA + delay calculation, simulation *step* (one tick = buses move 1 s) | `services/simulation.py` | Script printing buses moving tick by tick |
+| **Wed Dec 9** | ETA + delay calculation, simulation *step* (one tick = buses move 1 s); traffic jam `PATCH /api/segments/{id}` + GET segments and routes | `services/simulation.py`, `routers/segments.py`, `routers/routes.py`, `run_simulation.py` | Script printing buses moving tick by tick; a traffic jam causes a delay |
 | **Wed Dec 16** | **Requests:** GET endpoints, simulation loop running inside the server | `routers/*.py`, `schemas/transit.py` | **MVP:** live arrivals board at `GET /api/stops/{id}` |
-| **Wed Dec 23** *(flexible)* | POST / DELETE / PATCH (add stops, traffic jams) | `routers/*.py` | A traffic jam causes a delay |
+| **Wed Dec 23** *(flexible)* | POST / DELETE (add and remove stops, segments, routes, buses) | `routers/*.py` | Stops, segments and routes added and deleted over HTTP |
 | **Wed Dec 30** *(flexible)* | HTTP Basic Auth on write endpoints + buffer | `core/security.py` | 401 without login, 201 with it |
 
 If a holiday cancels Dec 23 or Dec 30, that work moves to January. **The MVP on Dec 16 is the target that matters.**
@@ -68,7 +68,7 @@ These are the challenges I ran into while making this plan, and how each one was
 | Dec 2 | **Is Dijkstra correct?** | Test it on a tiny graph worked out by hand first (3–4 stops), then on lines 1 and 16. Segments are one-way; a two-way street is two segments. |
 | Dec 9 | **Testing something that changes every second.** | The step function takes the state and returns the next state, so a test runs 5 ticks and checks the exact positions. No real clock. |
 | Dec 16 | **Running the loop inside the server.** | FastAPI's lifespan starts one asyncio task. Buses live in memory, with no database query on every tick. |
-| Dec 16 | **Requests reading buses while the loop moves them.** | One process with one asyncio loop, so a request and a tick never run at the same moment. All bus state stays in one place. |
+| Dec 16 | **Requests reading buses while the loop moves them.** | Endpoints are normal `def` functions, so FastAPI runs them on worker threads while the clock runs on the event loop: a request and a tick **can** run at the same moment. One `threading.Lock` around the tick and around every endpoint that reads or changes buses. (Measured on Dec 6: without the lock, a request saw a half-finished tick in 2 of 300 tries.) |
 | Dec 23 | **Graph out of date after adding/deleting a segment.** | Rebuild the graph from the database after every change, as `API.md` describes. |
 | Dec 30 | **Adding auth at the end.** | One `Depends(...)` per write endpoint. The password lives in `.env`, which I fill in myself. |
 | Any week | **A week runs late.** | Dec 30 is the buffer. Cut extras before cutting the MVP. |
@@ -78,5 +78,5 @@ These are the challenges I ran into while making this plan, and how each one was
 ## Calculation idea
 - The network is a graph: stops are nodes, segments are edges.
 - Segment time = `base_time_seconds * traffic_multiplier`
-- Time remaining = sum of the segment times on the shortest path to the stop (Dijkstra)
+- ETA = seconds left now + for every leg (one stop of the line to the next) the Dijkstra time, plus a 15 s wait at every stop in between
 - Delay = predicted arrival - scheduled arrival

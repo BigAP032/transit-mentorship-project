@@ -10,7 +10,7 @@ from sqlalchemy.orm import Session
 from app.db.database import Base, engine
 from app.models import Message
 from app.db.seed import add_sample_data
-from app.routers import stops
+from app.routers import routes, segments, stops
 
 # 1. Create the tables that don't exist yet (existing ones are left as they are).
 Base.metadata.create_all(engine)
@@ -22,9 +22,11 @@ with Session(engine) as session:
     add_sample_data(session)
     session.commit()
 
-# 3. The app, with the stops endpoints plugged in.
+# 3. The app, with the endpoints plugged in.
 app = FastAPI()
 app.include_router(stops.router)
+app.include_router(segments.router)
+app.include_router(routes.router)
 
 
 # GET /api/hello reads the message from PostgreSQL.

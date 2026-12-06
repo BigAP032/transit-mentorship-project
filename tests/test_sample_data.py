@@ -7,6 +7,7 @@ import app.main  # noqa: F401  (importing it creates the tables and adds the sam
 from app.db.database import engine
 from app.models import Route, RouteStop, Segment, Stop
 from app.services.routing import build_graph, shortest_path
+from app.services.simulation import eta_and_delay, load_network, new_bus
 
 
 def test_row_counts():
@@ -31,3 +32,12 @@ def test_travel_times():
     assert seconds("kv. Yuzhen", "Trimontium") == 870  # line 1
     assert seconds("kv. Yuzhen (Last stop)", "Central Railway Station") == 900  # line 16
     assert seconds("Trimontium", "Central Railway Station") == 1290  # line 1 back, then line 16
+
+
+def test_eta_on_lines_1_and_16():
+    """A new bus on each line: ETA at Asen Hristoforov St, added up by hand (15 s at each stop)."""
+    with Session(engine) as session:
+        network = load_network(session)
+        stop_id = session.scalar(select(Stop.id).where(Stop.name == "Asen Hristoforov St"))
+    assert eta_and_delay(new_bus(1, 1), stop_id, network) == (255, 0)  # line 1: 15+60+15+60+15+90
+    assert eta_and_delay(new_bus(2, 2), stop_id, network) == (330, 0)  # line 16: one more stop

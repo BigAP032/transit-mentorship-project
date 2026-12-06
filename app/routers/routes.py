@@ -1,0 +1,49 @@
+"""The /api/routes endpoints: the bus lines and their stops in driving order."""
+
+from fastapi import APIRouter, HTTPException
+from sqlalchemy import func, select
+from sqlalchemy.orm import Session
+
+from app.db.database import engine
+from app.models import Route, RouteStop, Stop
+
+router = APIRouter()
+
+
+# GET /api/routes: list all routes, with how many stops each one has.
+@router.get("/api/routes")
+def list_routes():
+    with Session(engine) as session:
+        result = []
+        for route in session.scalars(select(Route).order_by(Route.id)).all():
+            count = select(func.count()).select_from(RouteStop).where(RouteStop.route_id == route.id)
+            result.append({
+                "route_id": route.id,
+                "line_name": route.line_name,
+                "total_stops": session.scalar(count),
+            })
+        return result
+
+
+# GET /api/routes/{route_id}: one route with its stops in driving order, or 404.
+@router.get("/api/routes/{route_id}")
+def get_route(route_id: int):
+    with Session(engine) as session:
+        route = session.get(Route, route_id)
+        if route is None:
+            raise HTTPException(status_code=404, detail=f"Route {route_id} not found")
+        # The join puts each stop of the route next to the stop's name.
+        rows = session.execute(
+            select(RouteStop.stop_order, Stop.id, Stop.name)
+            .join(Stop, Stop.id == RouteStop.stop_id)
+            .where(RouteStop.route_id == route_id)
+            .order_by(RouteStop.stop_order)
+        )
+        return {
+            "route_id": route.id,
+            "line_name": route.line_name,
+            "stops": [
+                {"stop_order": stop_order, "stop_id": stop_id, "stop_name": stop_name}
+                for stop_order, stop_id, stop_name in rows
+            ],
+        }

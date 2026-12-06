@@ -3,7 +3,9 @@
 The requests the API accepts and an example response for each.
 
 **Status:** this file is the design. All 17 endpoints are built and tested in the demo build
-`D:\Mentorship(demo)`. In this repo (the step-by-step rebuild) only `GET /api/stops` is built so far.
+`D:\Mentorship(demo)`. In this repo (the step-by-step rebuild) these are built so far: `GET /api/stops`,
+`GET /api/segments`, `GET /api/segments/{segment_id}`, `PATCH /api/segments/{segment_id}` (no login yet, that comes
+with auth), `GET /api/routes` and `GET /api/routes/{route_id}`.
 
 - Base URL while developing: `http://127.0.0.1:8000` (interactive page: `/docs`)
 - All bodies are JSON.

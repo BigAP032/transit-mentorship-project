@@ -1,0 +1,54 @@
+"""The /api/segments endpoints: the one-way roads between stops, and their traffic."""
+
+from fastapi import APIRouter, HTTPException
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from app.db.database import engine
+from app.models import Segment
+from app.schemas.transit import TrafficUpdate
+from app.services.routing import segment_seconds
+
+router = APIRouter()
+
+
+# A segment in the shape the API sends back (see docs/API.md).
+def segment_to_dict(segment):
+    return {
+        "id": segment.id,
+        "from_stop_id": segment.from_stop_id,
+        "to_stop_id": segment.to_stop_id,
+        "base_time_seconds": segment.base_time_seconds,
+        "traffic_multiplier": segment.traffic_multiplier,
+        "current_traversal_seconds": segment_seconds(segment),
+    }
+
+
+# GET /api/segments: list all segments, in id order.
+@router.get("/api/segments")
+def list_segments():
+    with Session(engine) as session:
+        segments = session.scalars(select(Segment).order_by(Segment.id))
+        return [segment_to_dict(segment) for segment in segments]
+
+
+# GET /api/segments/{segment_id}: one segment, or 404.
+@router.get("/api/segments/{segment_id}")
+def get_segment(segment_id: int):
+    with Session(engine) as session:
+        segment = session.get(Segment, segment_id)
+        if segment is None:
+            raise HTTPException(status_code=404, detail=f"Segment {segment_id} not found")
+        return segment_to_dict(segment)
+
+
+# PATCH /api/segments/{segment_id}: change the traffic on a segment, e.g. a traffic jam.
+@router.patch("/api/segments/{segment_id}")
+def update_traffic(segment_id: int, change: TrafficUpdate):
+    with Session(engine) as session:
+        segment = session.get(Segment, segment_id)
+        if segment is None:
+            raise HTTPException(status_code=404, detail=f"Segment {segment_id} not found")
+        segment.traffic_multiplier = change.traffic_multiplier
+        session.commit()
+        return segment_to_dict(segment)
