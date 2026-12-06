@@ -5,7 +5,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.db.database import engine
-from app.db.models import Stop
+from app.models import Stop
 
 router = APIRouter()
 

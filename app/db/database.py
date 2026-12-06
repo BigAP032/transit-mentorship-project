@@ -1,4 +1,4 @@
-"""The connection to PostgreSQL. Every table in models.py uses this one engine and Base."""
+"""The connection to PostgreSQL. Every table in app/models/ uses this one engine and Base."""
 
 import os
 

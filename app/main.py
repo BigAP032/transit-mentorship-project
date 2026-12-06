@@ -8,7 +8,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.db.database import Base, engine
-from app.db.models import Message
+from app.models import Message
 from app.db.seed import add_sample_data
 from app.routers import stops
 

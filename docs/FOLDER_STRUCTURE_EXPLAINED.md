@@ -15,8 +15,14 @@ D:\Mentorship\
 │   ├── db/                     Everything about the database
 │   │   ├── __init__.py
 │   │   ├── database.py         The connection to PostgreSQL
-│   │   ├── models.py           The tables
 │   │   └── seed.py             The sample data: part of lines 1 and 16
+│   ├── models/                 The tables, one file per table
+│   │   ├── __init__.py         Imports every table, so create_all() sees all of them
+│   │   ├── message.py          messages: the hello world row
+│   │   ├── route.py            routes: bus lines
+│   │   ├── route_stop.py       route_stops: the stops of a line, in order
+│   │   ├── segment.py          segments: roads between stops
+│   │   └── stop.py             stops: bus stops
 │   ├── routers/                The endpoints (URLs), one file per resource
 │   │   ├── __init__.py
 │   │   ├── buses.py            /api/buses: buses on the road, add or remove a bus
@@ -64,12 +70,14 @@ routers. It never holds endpoints itself, so it doesn't grow as the API grows.
 - `security.py` checks the HTTP Basic Auth login. The routers use it on every endpoint
   that changes data (marked 🔒 in `docs/API.md`).
 
-**`db/` is split into connection and tables.**
+**The connection (`db/`) is kept apart from the tables (`models/`).**
 - `database.py` knows *which* database we talk to (PostgreSQL, through the psycopg 3 driver).
-- `models.py` describes *what* is stored (the tables).
+- `models/` describes *what* is stored, one file per table, so each table is easy to find.
 - Switching to another database only changes `database.py`. The tables stay the same.
+- A table is only created if its file is imported. `models/__init__.py` imports every
+  table file, so a new table file must be added there too.
 
-**`schemas/` is kept apart from `db/models.py`.** A table and the JSON the API sends
+**`schemas/` is kept apart from `models/`.** A table and the JSON the API sends
 are not always the same. For example, a stop's JSON will include live arrival times that
 are not columns in the `stops` table. SQLAlchemy models describe the table, and Pydantic
 schemas describe the JSON.
@@ -104,7 +112,7 @@ are helper scripts. None of them is part of the server code, so they live next t
 
 Week of Dec 2 (see `docs/PLAN.md`): these files are filled.
 - `app/db/database.py`: the connection
-- `app/db/models.py`: the 4 transit tables plus the hello world's `messages`
+- `app/models/`: the 4 transit tables plus the hello world's `messages`, one file each
 - `app/db/seed.py`: the sample data for lines 1 and 16
 - `app/routers/stops.py`: `GET /api/stops`
 - `app/services/routing.py`: the graph and Dijkstra

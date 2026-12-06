@@ -5,7 +5,7 @@ from sqlalchemy.orm import Session
 
 import app.main  # noqa: F401  (importing it creates the tables and adds the sample data)
 from app.db.database import engine
-from app.db.models import Route, RouteStop, Segment, Stop
+from app.models import Route, RouteStop, Segment, Stop
 from app.services.routing import build_graph, shortest_path
 
 

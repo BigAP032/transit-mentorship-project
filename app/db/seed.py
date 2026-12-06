@@ -5,7 +5,7 @@ The stop names and their order are real. The travel times are made up.
 
 from sqlalchemy import select
 
-from app.db.models import Route, RouteStop, Segment, Stop
+from app.models import Route, RouteStop, Segment, Stop
 
 # Line name -> its stops, in driving order.
 LINES = {

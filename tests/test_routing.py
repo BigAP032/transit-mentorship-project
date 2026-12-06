@@ -1,6 +1,6 @@
 """Tests for the graph and Dijkstra, on a small graph worked out by hand (no database needed)."""
 
-from app.db.models import Segment
+from app.models import Segment
 from app.services.routing import build_graph, segment_seconds, shortest_path
 
 
