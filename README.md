@@ -15,7 +15,8 @@ python -m venv .venv
 .venv\Scripts\activate
 pip install -r requirements.txt
 ```
-Then copy `.env.example` to `.env` and type a password after `POSTGRES_PASSWORD=`.
+Then copy `.env.example` to `.env` and fill in `POSTGRES_PASSWORD`, `OPERATOR_USERNAME` and `OPERATOR_PASSWORD`
+(the operator login protects the endpoints that change data).
 
 ## Run the server
 Docker Desktop must be running.

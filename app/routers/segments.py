@@ -1,9 +1,10 @@
 """The /api/segments endpoints: the one-way roads between stops, and their traffic."""
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from app.core.security import require_operator
 from app.db.database import engine
 from app.models import Segment
 from app.schemas.transit import TrafficUpdate
@@ -43,7 +44,8 @@ def get_segment(segment_id: int):
 
 
 # PATCH /api/segments/{segment_id}: change the traffic on a segment, e.g. a traffic jam.
-@router.patch("/api/segments/{segment_id}")
+# Only the operator may do this: without the right login the answer is 401.
+@router.patch("/api/segments/{segment_id}", dependencies=[Depends(require_operator)])
 def update_traffic(segment_id: int, change: TrafficUpdate):
     with Session(engine) as session:
         segment = session.get(Segment, segment_id)

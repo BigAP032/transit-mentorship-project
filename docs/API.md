@@ -4,8 +4,11 @@ The requests the API accepts and an example response for each.
 
 **Status:** this file is the design. All 17 endpoints are built and tested in the demo build
 `D:\Mentorship(demo)`. In this repo (the step-by-step rebuild) these are built so far: `GET /api/stops`,
-`GET /api/segments`, `GET /api/segments/{segment_id}`, `PATCH /api/segments/{segment_id}` (no login yet, that comes
-with auth), `GET /api/routes` and `GET /api/routes/{route_id}`.
+`GET /api/segments`, `GET /api/segments/{segment_id}`, `PATCH /api/segments/{segment_id}` (🔒 operator login since Dec 10),
+`GET /api/routes` and `GET /api/routes/{route_id}`.
+The simulation doesn't run inside the server here yet, so a traffic change (#15) only updates the database for now:
+`run_simulation.py` reads the network once at its start and sees the change on its next run. The live update of the
+in-memory graph comes with the clock loop (`docs/PLAN.md`, Dec 16).
 
 - Base URL while developing: `http://127.0.0.1:8000` (interactive page: `/docs`)
 - All bodies are JSON.
@@ -407,6 +410,7 @@ Returns `200 OK` with the updated segment:
 ```
 Returns `404` if the segment does not exist, `422` if `traffic_multiplier` is outside 0.1-20.0.
 The database and the in-memory graph change at once. A bus already on the segment keeps the time it started with.
+(In this repo only the database changes until the clock loop runs in the server, see **Status** at the top.)
 
 > **Why:** the path was `/api/segments/{segment_id}/traffic`. The guidelines say PATCH is sent to the URI of the
 > resource itself, and the body lists only the fields to change (a "merge patch"). `traffic` is a field of the segment,

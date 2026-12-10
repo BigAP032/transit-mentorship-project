@@ -42,6 +42,7 @@ D:\Mentorship\
 │   ├── FOLDER_STRUCTURE_EXPLAINED.md   This file
 │   ├── PLAN.md                 The 12-week plan
 │   └── WEEK1.md                The week 1 checklist
+├── Plovdiv Transit/           Bruno requests for every endpoint (one .yml file per request)
 ├── tests/                      Automated tests, kept outside app/
 │   ├── __init__.py             Lets pytest import the app package
 │   ├── test_api.py             Tests for the endpoints
@@ -106,7 +107,8 @@ database, `.env.example` lists the settings, and `check_secrets.py`, `load_env.p
 | What | Why |
 | --- | --- |
 | `.venv/` | The installed Python packages. Rebuild it with `pip install -r requirements.txt` |
-| `.env` | The database password, filled in by hand (copy of `.env.example`) |
+| `.env` | The database password and the operator login, filled in by hand (copy of `.env.example`) |
+| `Plovdiv Transit/.env` | The operator login again, for Bruno's PATCH requests, filled in by hand |
 | The PostgreSQL data | Lives in Docker's named volume `pgdata`, not in this folder |
 | `__pycache__/`, `.pytest_cache/` | Caches Python and pytest create by themselves |
 
@@ -130,5 +132,5 @@ routes routers, and still holds `GET /api/hello`.
 Every file of the finished layout is in place. These files are still empty and get their
 code in the step that needs it:
 
-- `app/core/__init__.py`, `app/core/config.py`, `app/core/security.py`
+- `app/core/__init__.py`, `app/core/config.py`
 - `app/routers/buses.py`

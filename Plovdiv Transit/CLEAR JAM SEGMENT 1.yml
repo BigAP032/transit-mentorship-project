@@ -9,7 +9,10 @@ http:
   body:
     type: json
     data: '{ "traffic_multiplier": 1.0 }'
-  auth: inherit
+  auth:
+    type: basic
+    username: '{{process.env.OPERATOR_USERNAME}}'
+    password: '{{process.env.OPERATOR_PASSWORD}}'
 
 settings:
   encodeUrl: true
