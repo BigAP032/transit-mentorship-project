@@ -4,15 +4,17 @@ The requests the API accepts and an example response for each.
 
 **Status:** this file is the design. All 17 endpoints are built and tested in the demo build
 `D:\Mentorship(demo)`. In this repo (the step-by-step rebuild) these are built so far: `GET /api/stops`,
-`GET /api/segments`, `GET /api/segments/{segment_id}`, `PATCH /api/segments/{segment_id}` (🔒 operator login since Dec 10),
-`GET /api/routes` and `GET /api/routes/{route_id}`.
+`GET /api/segments`, `GET /api/segments/{segment_id}`, `PATCH /api/segments/{segment_id}` (🔒 operator only),
+`GET /api/routes` and `GET /api/routes/{route_id}`. Since Dec 14 every endpoint needs a login (users in the database).
 The simulation doesn't run inside the server here yet, so a traffic change (#15) only updates the database for now:
 `run_simulation.py` reads the network once at its start and sees the change on its next run. The live update of the
 in-memory graph comes with the clock loop (`docs/PLAN.md`, Dec 16).
 
 - Base URL while developing: `http://127.0.0.1:8000` (interactive page: `/docs`)
 - All bodies are JSON.
-- 🔒 = needs HTTP Basic Auth (username + password from `.env`). Reading is public, changing things is protected.
+- Every endpoint needs HTTP Basic Auth. The users live in the `users` table (only a salted scrypt hash of each
+  password is stored) and are added with `python create_user.py`.
+- login = any user may call it (role `viewer` or `operator`). 🔒 = only an `operator`; a `viewer` gets `403`.
 - The paths and status codes follow Microsoft's [Web API design best practices](https://learn.microsoft.com/en-us/azure/architecture/best-practices/api-design).
   Each change made to follow them has a **Why:** note under the endpoint.
 - The stops, segments and lines in the examples match the sample data (`app/db/seed.py`): part of lines 1 and 16,
@@ -22,30 +24,30 @@ in-memory graph comes with the clock loop (`docs/PLAN.md`, Dec 16).
 
 | # | Method | Path | What it does | Auth | Success | Errors |
 |---|---|---|---|---|---|---|
-| 1 | GET | `/api/stops` | List all stops | public | 200 | |
-| 2 | GET | `/api/stops/{stop_id}` | One stop with its live arrivals board | public | 200 | 404 |
-| 3 | GET | `/api/segments` | List all segments | public | 200 | |
-| 16 | GET | `/api/segments/{segment_id}` | One segment | public | 200 | 404 |
-| 4 | GET | `/api/routes` | List all routes | public | 200 | |
-| 5 | GET | `/api/routes/{route_id}` | One route with its stops, in order | public | 200 | 404 |
-| 6 | GET | `/api/buses?route_id=1` | Buses on the road right now | public | 200 | |
-| 17 | GET | `/api/buses/{bus_id}` | One bus | public | 200 | 404 |
-| 7 | POST | `/api/stops` | Add a stop | 🔒 | 201 | 401, 422 |
-| 8 | DELETE | `/api/stops/{stop_id}` | Delete a stop | 🔒 | 204 | 401, 404, 409 |
-| 9 | POST | `/api/segments` | Add a segment (graph edge) | 🔒 | 201 | 401, 404, 422 |
-| 10 | DELETE | `/api/segments/{segment_id}` | Delete a segment (street closed) | 🔒 | 204 | 401, 404 |
-| 11 | POST | `/api/routes` | Add a route (bus line) | 🔒 | 201 | 401, 404, 422 |
-| 12 | DELETE | `/api/routes/{route_id}` | Delete a route | 🔒 | 204 | 401, 404, 409 |
-| 13 | POST | `/api/buses` | Put a new bus on the road | 🔒 | 201 | 401, 404, 422 |
-| 14 | DELETE | `/api/buses/{bus_id}` | Take a bus off the road | 🔒 | 204 | 401, 404 |
-| 15 | PATCH | `/api/segments/{segment_id}` | Change the traffic on a segment | 🔒 | 200 | 401, 404, 422 |
+| 1 | GET | `/api/stops` | List all stops | login | 200 | 401 |
+| 2 | GET | `/api/stops/{stop_id}` | One stop with its live arrivals board | login | 200 | 401, 404 |
+| 3 | GET | `/api/segments` | List all segments | login | 200 | 401 |
+| 16 | GET | `/api/segments/{segment_id}` | One segment | login | 200 | 401, 404 |
+| 4 | GET | `/api/routes` | List all routes | login | 200 | 401 |
+| 5 | GET | `/api/routes/{route_id}` | One route with its stops, in order | login | 200 | 401, 404 |
+| 6 | GET | `/api/buses?route_id=1` | Buses on the road right now | login | 200 | 401 |
+| 17 | GET | `/api/buses/{bus_id}` | One bus | login | 200 | 401, 404 |
+| 7 | POST | `/api/stops` | Add a stop | 🔒 | 201 | 401, 403, 422 |
+| 8 | DELETE | `/api/stops/{stop_id}` | Delete a stop | 🔒 | 204 | 401, 403, 404, 409 |
+| 9 | POST | `/api/segments` | Add a segment (graph edge) | 🔒 | 201 | 401, 403, 404, 422 |
+| 10 | DELETE | `/api/segments/{segment_id}` | Delete a segment (street closed) | 🔒 | 204 | 401, 403, 404 |
+| 11 | POST | `/api/routes` | Add a route (bus line) | 🔒 | 201 | 401, 403, 404, 422 |
+| 12 | DELETE | `/api/routes/{route_id}` | Delete a route | 🔒 | 204 | 401, 403, 404, 409 |
+| 13 | POST | `/api/buses` | Put a new bus on the road | 🔒 | 201 | 401, 403, 404, 422 |
+| 14 | DELETE | `/api/buses/{bus_id}` | Take a bus off the road | 🔒 | 204 | 401, 403, 404 |
+| 15 | PATCH | `/api/segments/{segment_id}` | Change the traffic on a segment | 🔒 | 200 | 401, 403, 404, 422 |
 
 Numbers 1-15 are the original endpoints. 16 and 17 were added so that the `Location` header of #9 and #13 points
 to a URL that answers a GET (see the **Why:** notes there).
 
 ---
 
-## Section A: Reading (GET, public)
+## Section A: Reading (GET, any login)
 
 ### 1. List all stops
 
@@ -441,7 +443,8 @@ Every error uses the same shape (FastAPI's default):
 
 | Status | When |
 |---|---|
-| `401 Unauthorized` | A 🔒 endpoint was called with no login or a wrong one. The reply carries the header `WWW-Authenticate: Basic`. |
+| `401 Unauthorized` | Any endpoint was called with no login or a wrong one (the same answer for a wrong username and a wrong password). The reply carries the header `WWW-Authenticate: Basic`. |
+| `403 Forbidden` | The login is right, but a `viewer` called a 🔒 endpoint: only an `operator` may change data. |
 | `404 Not Found` | The id in the path or body does not exist. |
 | `409 Conflict` | The request clashes with the current state, e.g. deleting a stop that a route still uses. |
 | `422 Unprocessable Entity` | The body breaks a rule, e.g. a blank `name`, `base_time_seconds` of 0, or a self-loop. FastAPI sends this by itself. |
@@ -464,4 +467,5 @@ The fixed fleet (5 per route) and the headway dispatcher that this needs are bui
 
 1. `active_lines` mixes a name and a note in one string (`"16 (detouring)"`). Would a list of objects like `{ "line_name": "16", "is_detouring": true }` be cleaner?
 2. Should deleting a stop that is still in use be refused (`409`), or should it also delete the segments and route entries that use it?
-3. Is one shared admin login enough for Basic Auth, or should there be user accounts?
+3. ~~Is one shared admin login enough for Basic Auth, or should there be user accounts?~~ Answered Dec 14: user
+   accounts in a `users` table, with the roles `viewer` (may read) and `operator` (may also change data).

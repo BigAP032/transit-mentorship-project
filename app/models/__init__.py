@@ -10,3 +10,4 @@ from app.models.route import Route
 from app.models.route_stop import RouteStop
 from app.models.segment import Segment
 from app.models.stop import Stop
+from app.models.user import User

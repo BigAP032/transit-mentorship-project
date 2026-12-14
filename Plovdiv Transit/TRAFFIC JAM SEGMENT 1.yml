@@ -11,8 +11,8 @@ http:
     data: '{ "traffic_multiplier": 2.5 }'
   auth:
     type: basic
-    username: '{{process.env.OPERATOR_USERNAME}}'
-    password: '{{process.env.OPERATOR_PASSWORD}}'
+    username: "{{?Username}}"
+    password: "{{?Password}}"
 
 settings:
   encodeUrl: true

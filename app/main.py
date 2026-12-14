@@ -3,10 +3,11 @@
 Start it from the project folder with: uvicorn app.main:app --reload
 """
 
-from fastapi import FastAPI
+from fastapi import Depends, FastAPI
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from app.core.security import require_login
 from app.db.database import Base, engine
 from app.models import Message
 from app.db.seed import add_sample_data
@@ -22,8 +23,9 @@ with Session(engine) as session:
     add_sample_data(session)
     session.commit()
 
-# 3. The app, with the endpoints plugged in.
-app = FastAPI()
+# 3. The app, with the endpoints plugged in. require_login runs before every endpoint,
+#    so each one needs a login (a new endpoint is protected without extra code).
+app = FastAPI(dependencies=[Depends(require_login)])
 app.include_router(stops.router)
 app.include_router(segments.router)
 app.include_router(routes.router)

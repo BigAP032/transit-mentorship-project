@@ -44,7 +44,7 @@ def get_segment(segment_id: int):
 
 
 # PATCH /api/segments/{segment_id}: change the traffic on a segment, e.g. a traffic jam.
-# Only the operator may do this: without the right login the answer is 401.
+# Only an operator may do this: no or a wrong login is 401, a viewer's login is 403.
 @router.patch("/api/segments/{segment_id}", dependencies=[Depends(require_operator)])
 def update_traffic(segment_id: int, change: TrafficUpdate):
     with Session(engine) as session:

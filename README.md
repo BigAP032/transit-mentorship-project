@@ -15,8 +15,11 @@ python -m venv .venv
 .venv\Scripts\activate
 pip install -r requirements.txt
 ```
-Then copy `.env.example` to `.env` and fill in `POSTGRES_PASSWORD`, `OPERATOR_USERNAME` and `OPERATOR_PASSWORD`
-(the operator login protects the endpoints that change data).
+Then copy `.env.example` to `.env` and fill in `POSTGRES_PASSWORD`.
+
+Every endpoint needs a login. Once the database runs (`docker compose up -d`), add users with
+`python create_user.py`: role `viewer` may read, role `operator` may also change data.
+Only a salted scrypt hash of each password is stored in the `users` table.
 
 ## Run the server
 Docker Desktop must be running.

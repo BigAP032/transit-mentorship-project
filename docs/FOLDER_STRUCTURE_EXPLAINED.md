@@ -11,7 +11,7 @@ D:\Mentorship\
 │   ├── core/                   Settings and security, used by the whole app
 │   │   ├── __init__.py
 │   │   ├── config.py           Reads the settings from .env
-│   │   └── security.py         HTTP Basic Auth for the endpoints that change data
+│   │   └── security.py         HTTP Basic Auth: password hashing, login and roles
 │   ├── db/                     Everything about the database
 │   │   ├── __init__.py
 │   │   ├── database.py         The connection to PostgreSQL
@@ -22,7 +22,8 @@ D:\Mentorship\
 │   │   ├── route.py            routes: bus lines
 │   │   ├── route_stop.py       route_stops: the stops of a line, in order
 │   │   ├── segment.py          segments: roads between stops
-│   │   └── stop.py             stops: bus stops
+│   │   ├── stop.py             stops: bus stops
+│   │   └── user.py             users: logins, with hashed passwords and a role
 │   ├── routers/                The endpoints (URLs), one file per resource
 │   │   ├── __init__.py
 │   │   ├── buses.py            /api/buses: buses on the road, add or remove a bus
@@ -52,6 +53,7 @@ D:\Mentorship\
 ├── .env.example                Template for .env: the setting names, no passwords
 ├── .gitignore                  Files Git must never save (secrets, caches)
 ├── check_secrets.py            Run before a commit: checks no secret is about to be saved
+├── create_user.py              Adds a login (username, role, hidden password) to the users table
 ├── docker-compose.yml          Starts PostgreSQL 16 in Docker
 ├── load_env.py                 Reads the secrets from .env
 ├── README.md                   What the project is and how to run it
@@ -70,8 +72,9 @@ routers. It never holds endpoints itself, so it doesn't grow as the API grows.
 
 **`core/` holds what every part of the app shares.**
 - `config.py` is the one place that reads settings from `.env`, so no other file has to.
-- `security.py` checks the HTTP Basic Auth login. The routers use it on every endpoint
-  that changes data (marked 🔒 in `docs/API.md`).
+- `security.py` checks the HTTP Basic Auth login against the `users` table. `main.py` puts
+  `require_login` on every endpoint, and the endpoints that change data (marked 🔒 in
+  `docs/API.md`) also use `require_operator`.
 
 **The connection (`db/`) is kept apart from the tables (`models/`).**
 - `database.py` knows *which* database we talk to (PostgreSQL, through the psycopg 3 driver).
@@ -99,7 +102,7 @@ routers means it can be tested by calling it directly.
 `ModuleNotFoundError: No module named 'app'` (checked on 2026-11-18).
 
 **The files at the root work on the whole project.** `docker-compose.yml` starts the
-database, `.env.example` lists the settings, and `check_secrets.py`, `load_env.py` and
+database, `.env.example` lists the settings, and `check_secrets.py`, `create_user.py`, `load_env.py` and
 `run_simulation.py` are helper scripts. None of them is part of the server code, so they live next to `README.md`.
 
 ## Not in Git (on your PC only)
@@ -107,8 +110,7 @@ database, `.env.example` lists the settings, and `check_secrets.py`, `load_env.p
 | What | Why |
 | --- | --- |
 | `.venv/` | The installed Python packages. Rebuild it with `pip install -r requirements.txt` |
-| `.env` | The database password and the operator login, filled in by hand (copy of `.env.example`) |
-| `Plovdiv Transit/.env` | The operator login again, for Bruno's PATCH requests, filled in by hand |
+| `.env` | The database password, filled in by hand (copy of `.env.example`) |
 | The PostgreSQL data | Lives in Docker's named volume `pgdata`, not in this folder |
 | `__pycache__/`, `.pytest_cache/` | Caches Python and pytest create by themselves |
 
@@ -116,7 +118,9 @@ database, `.env.example` lists the settings, and `check_secrets.py`, `load_env.p
 
 Week of Dec 9 (see `docs/PLAN.md`): these files are filled.
 - `app/db/database.py`: the connection
-- `app/models/`: the 4 transit tables plus the hello world's `messages`, one file each
+- `app/models/`: the 4 transit tables, the `users` table and the hello world's `messages`, one file each
+- `app/core/security.py`: password hashing, `require_login` (every endpoint) and `require_operator`
+- `create_user.py`: adds a login to the `users` table
 - `app/db/seed.py`: the sample data for lines 1 and 16
 - `app/routers/stops.py`: `GET /api/stops`
 - `app/routers/segments.py`: `GET /api/segments`, `GET` and `PATCH /api/segments/{segment_id}`
