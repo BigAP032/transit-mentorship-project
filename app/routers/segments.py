@@ -8,6 +8,7 @@ from app.core.security import require_operator
 from app.db.database import engine
 from app.models import Segment
 from app.schemas.transit import TrafficUpdate
+from app.services import clock
 from app.services.routing import segment_seconds
 
 router = APIRouter()
@@ -53,4 +54,7 @@ def update_traffic(segment_id: int, change: TrafficUpdate):
             raise HTTPException(status_code=404, detail=f"Segment {segment_id} not found")
         segment.traffic_multiplier = change.traffic_multiplier
         session.commit()
+        # The running buses use the new time from their next leg on (a bus already on
+        # this segment keeps its time).
+        clock.reload_network(session)
         return segment_to_dict(segment)

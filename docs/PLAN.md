@@ -23,7 +23,7 @@ Rules for every week:
 | **Wed Nov 25** | 4 tables (Stop, Segment, Route, RouteStop), 3 sample stops, `GET /api/stops` | `db/database.py`, `db/models.py`, `routers/stops.py` | Stops listed from PostgreSQL |
 | **Wed Dec 2** | Lines 1 and 16 as sample data, graph, Dijkstra | `db/seed.py`, `services/routing.py` (both new) | Test: shortest travel time between two stops |
 | **Wed Dec 9** | ETA + delay calculation, simulation *step* (one tick = buses move 1 s); traffic jam `PATCH /api/segments/{id}` + GET segments and routes | `services/simulation.py`, `routers/segments.py`, `routers/routes.py`, `run_simulation.py` | Script printing buses moving tick by tick; a traffic jam causes a delay |
-| **Wed Dec 16** | **Requests:** GET endpoints, simulation loop running inside the server | `routers/*.py`, `schemas/transit.py` | **MVP:** live arrivals board at `GET /api/stops/{id}` |
+| **Wed Dec 16** | **Requests:** GET endpoints, simulation loop running inside the server. Built Dec 14: the clock (lifespan + one lock, `SIMULATION_SPEED` setting), the arrivals board, `POST /api/buses` and `GET /api/buses/{id}`; still to do: `GET /api/buses` (#6), `DELETE /api/buses/{id}` (#14) | `routers/*.py`, `schemas/transit.py`, `services/clock.py`, `core/config.py` | **MVP:** live arrivals board at `GET /api/stops/{id}` |
 | **Wed Dec 23** *(flexible)* | POST / DELETE (add and remove stops, segments, routes, buses) | `routers/*.py` | Stops, segments and routes added and deleted over HTTP |
 | **Wed Dec 30** *(flexible)* | `require_operator` on the other write endpoints + buffer (logins on every endpoint with roles `viewer`/`operator`, users in the database: done Dec 14, `core/security.py`) | `routers/*.py` | 401 without login, 403 for a viewer, 201 for an operator |
 

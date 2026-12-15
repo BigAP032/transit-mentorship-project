@@ -10,7 +10,7 @@ D:\Mentorship\
 │   ├── main.py                 Creates the FastAPI app and plugs in the routers
 │   ├── core/                   Settings and security, used by the whole app
 │   │   ├── __init__.py
-│   │   ├── config.py           Reads the settings from .env
+│   │   ├── config.py           Reads the settings from .env (the simulation speed)
 │   │   └── security.py         HTTP Basic Auth: password hashing, login and roles
 │   ├── db/                     Everything about the database
 │   │   ├── __init__.py
@@ -26,7 +26,7 @@ D:\Mentorship\
 │   │   └── user.py             users: logins, with hashed passwords and a role
 │   ├── routers/                The endpoints (URLs), one file per resource
 │   │   ├── __init__.py
-│   │   ├── buses.py            /api/buses: buses on the road, add or remove a bus
+│   │   ├── buses.py            /api/buses: put a bus on the road, look at one bus
 │   │   ├── routes.py           /api/routes: bus lines and their stops in order
 │   │   ├── segments.py         /api/segments: roads between stops, traffic changes
 │   │   └── stops.py            /api/stops: stops and their arrivals board
@@ -35,6 +35,7 @@ D:\Mentorship\
 │   │   └── transit.py          Request and response models for every resource
 │   └── services/               Logic that is not an endpoint
 │       ├── __init__.py
+│       ├── clock.py            The running simulation: buses in memory, the clock, the lock
 │       ├── routing.py          The graph and Dijkstra (fastest path)
 │       └── simulation.py       Moving buses and arrival times
 ├── docs/                       Plans and documentation, no code
@@ -116,25 +117,27 @@ database, `.env.example` lists the settings, and `check_secrets.py`, `create_use
 
 ## Current state
 
-Week of Dec 9 (see `docs/PLAN.md`): these files are filled.
+Week of Dec 16 (see `docs/PLAN.md`): these files are filled.
 - `app/db/database.py`: the connection
 - `app/models/`: the 4 transit tables, the `users` table and the hello world's `messages`, one file each
 - `app/core/security.py`: password hashing, `require_login` (every endpoint) and `require_operator`
 - `create_user.py`: adds a login to the `users` table
 - `app/db/seed.py`: the sample data for lines 1 and 16
-- `app/routers/stops.py`: `GET /api/stops`
+- `app/core/config.py`: the simulation speed from `.env`
+- `app/routers/stops.py`: `GET /api/stops`, `GET /api/stops/{stop_id}` (the arrivals board)
+- `app/routers/buses.py`: `POST /api/buses`, `GET /api/buses/{bus_id}`
 - `app/routers/segments.py`: `GET /api/segments`, `GET` and `PATCH /api/segments/{segment_id}`
 - `app/routers/routes.py`: `GET /api/routes`, `GET /api/routes/{route_id}`
-- `app/schemas/transit.py`: the body of the PATCH request
+- `app/schemas/transit.py`: the bodies of the PATCH and POST requests
 - `app/services/routing.py`: the graph and Dijkstra
 - `app/services/simulation.py`: the moving buses, ETA and delay
+- `app/services/clock.py`: the running simulation (started by the lifespan in `main.py`)
 - `run_simulation.py`: the demo script
 
-`app/main.py` creates the tables, adds the sample data, plugs in the stops, segments and
-routes routers, and still holds `GET /api/hello`.
+`app/main.py` creates the tables, adds the sample data, starts and stops the simulation clock
+(lifespan), plugs in the stops, segments, routes and buses routers, and still holds `GET /api/hello`.
 
 Every file of the finished layout is in place. These files are still empty and get their
 code in the step that needs it:
 
-- `app/core/__init__.py`, `app/core/config.py`
-- `app/routers/buses.py`
+- `app/core/__init__.py`

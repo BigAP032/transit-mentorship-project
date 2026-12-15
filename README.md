@@ -29,6 +29,10 @@ docker compose up -d
 uvicorn app.main:app --reload
 ```
 Then open http://127.0.0.1:8000/api/hello (or http://127.0.0.1:8000/docs).
+
+The simulation starts with the server, with no buses. Put a bus on the road with `POST /api/buses`
+(an operator login, body `{"route_id": 1}`), then watch `GET /api/stops/4` count down.
+To run it faster, e.g. for a demo, set `SIMULATION_SPEED=10` in `.env` and restart the server.
 Stop PostgreSQL with `docker compose down` (the data is kept).
 
 ## Run the tests

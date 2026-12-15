@@ -5,13 +5,16 @@ The requests the API accepts and an example response for each.
 **Status:** this file is the design. All 17 endpoints are built and tested in the demo build
 `D:\Mentorship(demo)`. In this repo (the step-by-step rebuild) these are built so far: `GET /api/stops`,
 `GET /api/segments`, `GET /api/segments/{segment_id}`, `PATCH /api/segments/{segment_id}` (🔒 operator only),
-`GET /api/routes` and `GET /api/routes/{route_id}`. Since Dec 14 every endpoint needs a login (users in the database).
-The simulation doesn't run inside the server here yet, so a traffic change (#15) only updates the database for now:
-`run_simulation.py` reads the network once at its start and sees the change on its next run. The live update of the
-in-memory graph comes with the clock loop (`docs/PLAN.md`, Dec 16).
+`GET /api/routes`, `GET /api/routes/{route_id}`, and since Dec 14 the live simulation: `GET /api/stops/{stop_id}`
+(arrivals board), `POST /api/buses` (🔒) and `GET /api/buses/{bus_id}`. Every endpoint needs a login (users in the database).
+The simulation runs inside the server: it starts with **no buses**, and every `POST /api/buses` puts one on the road.
+A traffic change (#15) reaches the running buses at once.
 
 - Base URL while developing: `http://127.0.0.1:8000` (interactive page: `/docs`)
 - All bodies are JSON.
+- Simulation speed: `SIMULATION_SPEED` in `.env` (default `1` = real time, `10` = ten times faster, at most `100`).
+  All times in the API are simulated seconds. On Windows short waits are rounded up, so speed 10 really runs
+  about 9.2x (measured Dec 14).
 - Every endpoint needs HTTP Basic Auth. The users live in the `users` table (only a salted scrypt hash of each
   password is stored) and are added with `python create_user.py`.
 - login = any user may call it (role `viewer` or `operator`). 🔒 = only an `operator`; a `viewer` gets `403`.
@@ -102,7 +105,7 @@ Returns `200 OK`:
   it does not remember delay the bus built up earlier.
 - `is_detouring`: the bus reaches this stop by another way than the direct segment of its route, because that
   segment is closed or so jammed that another way is faster. The sample data has only one way between any two
-  stops, so it has no detours.
+  stops, so it has no detours, and this repo always answers `false`.
 - `active_lines`: the lines whose route stops here, sorted like numbers, plus `"<line> (detouring)"` for lines whose
   buses pass this stop only because of a detour.
 - A bus standing at this stop is listed with `eta_seconds: 0`.
@@ -195,12 +198,10 @@ Returns `200 OK`:
     "line_name": "1",
     "status": "MOVING",
     "direction": 1,
-    "trips_remaining": 10,
     "current_stop_id": null,
-    "current_segment_id": 1,
     "from_stop_name": "kv. Yuzhen",
     "to_stop_name": "Yuzhen Polah",
-    "remaining_seconds_on_segment": 45
+    "seconds_left": 45
   },
   {
     "bus_id": 3,
@@ -208,23 +209,22 @@ Returns `200 OK`:
     "line_name": "1",
     "status": "AT_STOP",
     "direction": 1,
-    "trips_remaining": 10,
     "current_stop_id": 1,
-    "current_segment_id": null,
     "from_stop_name": "kv. Yuzhen",
     "to_stop_name": "Yuzhen Polah",
-    "remaining_seconds_on_segment": null
+    "seconds_left": 15
   }
 ]
 ```
-- `status`: `MOVING` (driving a segment) or `AT_STOP` (waiting at a stop). There is no `BROKEN` status; a bus is taken
-  off the road with `DELETE /api/buses/{bus_id}` (#14).
+- `status`: `MOVING` (driving to the next stop of its line) or `AT_STOP` (waiting at a stop). There is no `BROKEN`
+  status; a bus is taken off the road with `DELETE /api/buses/{bus_id}` (#14).
 - `direction`: `1` = from the first stop to the last stop, `-1` = back.
-- `trips_remaining`: single trips left in the bus's shift (starts at 10 = 5 there + 5 back).
-- `MOVING`: `current_segment_id`, `from_stop_name` / `to_stop_name` of that segment and
-  `remaining_seconds_on_segment` are set; `current_stop_id` is `null`.
-- `AT_STOP`: `current_stop_id` is set, `from_stop_name` is the stop it stands at, `to_stop_name` is the route stop it
-  drives to next; `current_segment_id` and `remaining_seconds_on_segment` are `null`.
+- `MOVING`: it drives from `from_stop_name` to `to_stop_name`; `current_stop_id` is `null`.
+- `AT_STOP`: `current_stop_id` is set, `from_stop_name` is the stop it stands at, `to_stop_name` is the stop of its
+  line it drives to next.
+- `seconds_left`: simulated seconds left of the wait (`AT_STOP`) or of the drive (`MOVING`).
+- No shifts yet: a bus drives its line there and back until the server stops. (The demo build has
+  `trips_remaining` and `current_segment_id` too; this repo leaves them out for now.)
 
 > **Why:** the `route_id` filter stays in the query string, which is how the guidelines say to filter a collection.
 
@@ -372,12 +372,10 @@ route, where it waits 15 s like at any stop. The body has the same shape as #6:
   "line_name": "1",
   "status": "AT_STOP",
   "direction": 1,
-  "trips_remaining": 10,
   "current_stop_id": 1,
-  "current_segment_id": null,
   "from_stop_name": "kv. Yuzhen",
   "to_stop_name": "Yuzhen Polah",
-  "remaining_seconds_on_segment": null
+  "seconds_left": 15
 }
 ```
 Returns `404` if the route does not exist.
@@ -455,7 +453,7 @@ Every error uses the same shape (FastAPI's default):
 |---|---|---|
 | Stops, segments, routes | PostgreSQL 16 in Docker (named volume `pgdata`) | yes |
 | Graph (adjacency list) | memory, rebuilt from the database at startup and after every change | rebuilt |
-| Buses and their positions | memory only | no (the dispatcher sends new ones) |
+| Buses and their positions | memory only | no (post them again after a restart) |
 
 ## Ideas for later (not built)
 

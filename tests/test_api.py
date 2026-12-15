@@ -4,6 +4,7 @@ PostgreSQL must be running first: docker compose up -d
 """
 
 import secrets
+import time
 
 import pytest
 from fastapi.testclient import TestClient
@@ -11,11 +12,12 @@ from sqlalchemy import delete, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from app.core import security
+from app.core import config, security
 from app.core.security import add_user, check_password, hash_password
 from app.db.database import engine
 from app.main import app
 from app.models import User
+from app.services import clock
 
 # TestClient calls the API directly, without starting a real server.
 client = TestClient(app)
@@ -217,3 +219,138 @@ def test_get_one_route():
         {"stop_order": 3, "stop_id": 2, "stop_name": "Yuzhen Polah"},
     ]
     assert client.get("/api/routes/99", auth=VIEWER).status_code == 404
+
+
+# ---- The running simulation. "with TestClient(app) as live" runs the lifespan, so the clock ticks.
+
+ASEN_HRISTOFOROV = 4  # a stop on both lines (stop ids from app/db/seed.py)
+FROZEN = 0.001  # speed for tests that need exact numbers: one tick every 1000 s, so none happens
+
+
+def wait_until(check, seconds=3.0):
+    """Asks check() again and again until it's True, for at most `seconds`. Returns the last answer."""
+    end = time.monotonic() + seconds
+    while not check() and time.monotonic() < end:
+        time.sleep(0.05)
+    return check()
+
+
+def test_read_speed(monkeypatch):
+    """SIMULATION_SPEED: a number above 0 up to 100, 1 if missing; anything else is refused."""
+    monkeypatch.delenv("SIMULATION_SPEED", raising=False)
+    assert config.read_speed() == 1
+    for text, speed in [("1", 1), ("10", 10), ("0.5", 0.5), ("100", 100)]:
+        monkeypatch.setenv("SIMULATION_SPEED", text)
+        assert config.read_speed() == speed
+    for text in ["0", "-1", "101", "abc", "", "nan", "inf"]:
+        monkeypatch.setenv("SIMULATION_SPEED", text)
+        with pytest.raises(ValueError, match="SIMULATION_SPEED"):
+            config.read_speed()
+
+
+def test_simulation_starts_with_no_buses(monkeypatch):
+    """After the server starts, the arrivals board is empty until a bus is posted."""
+    monkeypatch.setattr(clock, "SIMULATION_SPEED", FROZEN)
+    with TestClient(app) as live:
+        response = live.get(f"/api/stops/{ASEN_HRISTOFOROV}", auth=VIEWER)
+        assert response.status_code == 200
+        assert response.json() == {
+            "stop_id": 4, "stop_name": "Asen Hristoforov St", "active_lines": ["1", "16"], "arrivals": [],
+        }
+        assert live.get("/api/stops/999", auth=VIEWER).status_code == 404
+
+
+def test_post_buses_and_see_them_on_the_board(monkeypatch):
+    """Two posted buses show up on the board with the ETAs from run_simulation.py, soonest first.
+
+    Line 16 is posted first (bus 1, 330 s) and line 1 second (bus 2, 255 s), so the board
+    only shows bus 2 first if it really sorts by ETA.
+    """
+    monkeypatch.setattr(clock, "SIMULATION_SPEED", FROZEN)
+    with TestClient(app) as live:
+        first = live.post("/api/buses", json={"route_id": 2}, auth=OPERATOR)
+        assert first.status_code == 201
+        assert first.headers["Location"] == "/api/buses/1"
+        second = live.post("/api/buses", json={"route_id": 1}, auth=OPERATOR)
+        assert second.headers["Location"] == "/api/buses/2"
+        assert second.json() == {
+            "bus_id": 2, "route_id": 1, "line_name": "1", "status": "AT_STOP", "direction": 1,
+            "current_stop_id": 1, "from_stop_name": "kv. Yuzhen", "to_stop_name": "Yuzhen Polah",
+            "seconds_left": 15,
+        }
+
+        board = live.get(f"/api/stops/{ASEN_HRISTOFOROV}", auth=VIEWER).json()
+        assert board["arrivals"] == [  # soonest first
+            {"bus_id": 2, "line_name": "1", "eta_minutes": 4, "eta_seconds": 255, "delay_seconds": 0,
+             "is_detouring": False},
+            {"bus_id": 1, "line_name": "16", "eta_minutes": 5, "eta_seconds": 330, "delay_seconds": 0,
+             "is_detouring": False},
+        ]
+        # GET /api/buses/{id} answers the same bus the POST made.
+        assert live.get("/api/buses/2", auth=VIEWER).json() == second.json()
+        assert live.get("/api/buses/99", auth=VIEWER).status_code == 404
+
+
+def test_post_bus_needs_an_operator(monkeypatch):
+    """No login is 401, a viewer 403, an unknown route 404, a wrong body 422; no bus is added."""
+    monkeypatch.setattr(clock, "SIMULATION_SPEED", FROZEN)
+    with TestClient(app) as live:
+        assert live.post("/api/buses", json={"route_id": 1}).status_code == 401
+        assert live.post("/api/buses", json={"route_id": 1}, auth=VIEWER).status_code == 403
+        not_found = live.post("/api/buses", json={"route_id": 99}, auth=OPERATOR)
+        assert not_found.status_code == 404
+        assert not_found.json() == {"detail": "Route 99 not found"}
+        assert live.post("/api/buses", json={"route_id": "x"}, auth=OPERATOR).status_code == 422
+        assert live.get("/api/buses/1", auth=VIEWER).status_code == 404  # still no bus
+
+
+def has_moved(live, posted):
+    """True if bus 1 is no longer as it was when it was posted (the clock has moved it)."""
+    return live.get("/api/buses/1", auth=VIEWER).json() != posted
+
+
+def test_clock_moves_the_buses(monkeypatch):
+    """At speed 100 the clock moves a posted bus within a few real seconds.
+
+    Only "it changed" is checked: each request takes ~0.25 s (the password hash), which is
+    ~25 ticks at speed 100, so the exact place depends on timing.
+    """
+    monkeypatch.setattr(clock, "SIMULATION_SPEED", 100)
+    with TestClient(app) as live:
+        posted = live.post("/api/buses", json={"route_id": 1}, auth=OPERATOR).json()
+        assert posted["seconds_left"] == 15
+        assert wait_until(lambda: has_moved(live, posted))
+
+
+def test_clock_survives_a_failing_tick(monkeypatch):
+    """If one tick throws an error, the clock logs it and keeps going."""
+    monkeypatch.setattr(clock, "SIMULATION_SPEED", 100)
+    real_step = clock.step
+    failures = []
+
+    def step_that_fails_once(buses, network):
+        if not failures:
+            failures.append(1)
+            raise RuntimeError("a broken tick, on purpose")
+        return real_step(buses, network)
+
+    monkeypatch.setattr(clock, "step", step_that_fails_once)
+    with TestClient(app) as live:
+        posted = live.post("/api/buses", json={"route_id": 1}, auth=OPERATOR).json()
+        assert wait_until(lambda: has_moved(live, posted))
+    assert failures == [1]  # it really failed once
+
+
+def test_traffic_jam_reaches_the_running_buses(monkeypatch):
+    """A PATCH changes the ETA of a running bus at once: segment 3 x2.5 adds 90 s (ETA 345, delay 90)."""
+    monkeypatch.setattr(clock, "SIMULATION_SPEED", FROZEN)
+    with TestClient(app) as live:
+        live.post("/api/buses", json={"route_id": 1}, auth=OPERATOR)
+        try:
+            live.patch("/api/segments/3", json={"traffic_multiplier": 2.5}, auth=OPERATOR)
+            arrival = live.get(f"/api/stops/{ASEN_HRISTOFOROV}", auth=VIEWER).json()["arrivals"][0]
+            assert (arrival["eta_seconds"], arrival["delay_seconds"]) == (345, 90)
+        finally:
+            live.patch("/api/segments/3", json={"traffic_multiplier": 1.0}, auth=OPERATOR)
+        arrival = live.get(f"/api/stops/{ASEN_HRISTOFOROV}", auth=VIEWER).json()["arrivals"][0]
+        assert (arrival["eta_seconds"], arrival["delay_seconds"]) == (255, 0)  # back to normal
