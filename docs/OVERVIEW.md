@@ -62,12 +62,12 @@ without a server or a database.
 |---|---|---|---|---|
 | `app/main.py` | the entry point | creates the tables, adds the sample data, starts/stops the clock (lifespan), plugs in the routers, puts the login check on every endpoint; holds `GET /api/hello` | `db/database`, `db/seed`, `models`, `core/security`, `routers/*`, `services/clock` | uvicorn, tests |
 | `app/db/database.py` | the connection | makes the one `engine` (the connection to PostgreSQL) and `Base` (the parent class of every table) | `load_env.py` | every model, `main`, `security`, routers, scripts, tests |
-| `app/db/seed.py` | sample data | `add_sample_data()`: 20 stops, 38 segments, 2 lines, only if the database is empty | `models` | `main` |
+| `app/db/seed.py` | sample data | `add_sample_data()`: 2 lines, each with its stops there and back (37 stops: 20 + 17 "(opposite)" twins), 39 one-way segments, only if the database is empty | `models` | `main` |
 | `app/models/__init__.py` | the list of tables | imports every table class, so `create_all()` sees them all | every model file | everything that says `from app.models import ...` |
 | `app/models/stop.py` | table `stops` | a bus stop (a node of the graph) | `db/database` | `models/__init__` |
 | `app/models/segment.py` | table `segments` | a one-way road between two stops (an edge), with its traffic | `db/database` | `models/__init__` |
 | `app/models/route.py` | table `routes` | a bus line, e.g. "16" | `db/database` | `models/__init__` |
-| `app/models/route_stop.py` | table `route_stops` | which stops a line has, in which order | `db/database` | `models/__init__` |
+| `app/models/route_stop.py` | table `route_stops` | which stops a line has in each direction (1 there, -1 back), in which order | `db/database` | `models/__init__` |
 | `app/models/user.py` | table `users` | a login: username, salt, password hash, role | `db/database` | `models/__init__` |
 | `app/models/message.py` | table `messages` | the "Hello, World!" row from the first week | `db/database` | `models/__init__` |
 | `app/core/config.py` | settings | reads `SIMULATION_SPEED` from `.env` | `load_env.py` | `services/clock`, tests |
@@ -76,9 +76,9 @@ without a server or a database.
 | `app/services/routing.py` | the graph | `segment_seconds`, `build_graph`, `shortest_path` (Dijkstra) | (none) | `services/simulation`, `routers/segments`, tests |
 | `app/services/simulation.py` | the rules | `Network`, `Bus`, `load_network`, `new_bus`, `step`, `move_bus`, `arrival_times`, `eta_and_delay` | `models`, `services/routing` | `services/clock`, `routers/stops`, `run_simulation.py`, tests |
 | `app/services/clock.py` | the running simulation | the lock, the shared state, `start_simulation`, `reload_network`, `add_bus`, `snapshot`, `tick`, `run_clock` | `core/config`, `services/simulation` | `main`, `routers/stops`, `routers/segments`, `routers/buses`, tests |
-| `app/routers/stops.py` | `/api/stops` | list the stops; one stop with its live arrivals board | `db/database`, `models`, `services/clock`, `services/simulation` | `main` |
+| `app/routers/stops.py` | `/api/stops` | list the stops; one stop with its live arrivals board (the next bus of each line, with `towards`) | `db/database`, `models`, `services/clock`, `services/simulation` | `main` |
 | `app/routers/segments.py` | `/api/segments` | list/get segments; `PATCH` the traffic (operator) and reload the running network | `db/database`, `models`, `core/security`, `schemas`, `services/clock`, `services/routing` | `main` |
-| `app/routers/routes.py` | `/api/routes` | list the lines; one line with its stops in order | `db/database`, `models` | `main` |
+| `app/routers/routes.py` | `/api/routes` | list the lines; one line with the stops of each direction in order | `db/database`, `models` | `main` |
 | `app/routers/buses.py` | `/api/buses` | `POST` a bus (operator), `GET` one bus | `core/security`, `schemas`, `services/clock` | `main` |
 | `app/__init__.py` and the other `__init__.py` files | package markers | let Python import `app.something`; each holds one comment | (none) | Python itself |
 
@@ -144,8 +144,10 @@ without a server or a database.
    network and a copy of the bus list. Unknown stop → 404.
 5. For every bus, `eta_and_delay()` (`services/simulation.py`) calls `arrival_times()` twice (with and
    without traffic), which calls `drive_seconds()` → `shortest_path()` (Dijkstra, `services/routing.py`)
-   for each leg ahead.
-6. The arrivals are sorted, soonest first; FastAPI turns the returned dict into JSON with status 200.
+   for each leg ahead, once round the whole line (there and back).
+6. `leaving_direction()` gives each row its `direction` and `towards`. The arrivals are sorted, soonest
+   first, and only the first (next) bus of each line is kept; FastAPI turns the returned dict into JSON
+   with status 200.
 
 ### 3. One clock tick
 
@@ -154,8 +156,8 @@ without a server or a database.
 2. `tick()` takes the lock and replaces the bus list with `step(buses, network)`.
 3. `step()` (`services/simulation.py`) calls `move_bus()` for every bus. `move_bus()` copies the bus and
    counts `seconds_left` down by 1. At 0: a moving bus arrives (`AT_STOP`, waits 15 s, or rests 60 s
-   and turns around at the end of its line); a waiting bus drives off (`MOVING`, the leg's time comes
-   from `drive_seconds()`).
+   at the end of its line and switches to the other direction's stops); a waiting bus drives off
+   (`MOVING`, the leg's time comes from `drive_seconds()`).
 4. If anything in the tick throws an error, `run_clock()` logs it and keeps going.
 
 ### 4. A traffic jam: `PATCH /api/segments/3` with `{"traffic_multiplier": 2.5}`

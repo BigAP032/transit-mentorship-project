@@ -8,7 +8,8 @@ The requests the API accepts and an example response for each.
 `GET /api/routes`, `GET /api/routes/{route_id}`, and since Dec 14 the live simulation: `GET /api/stops/{stop_id}`
 (arrivals board), `POST /api/buses` (🔒) and `GET /api/buses/{bus_id}`. Every endpoint needs a login (users in the database).
 The simulation runs inside the server: it starts with **no buses**, and every `POST /api/buses` puts one on the road.
-A traffic change (#15) reaches the running buses at once.
+A traffic change (#15) reaches the running buses at once. Since Dec 15 every line has its own stops for each
+direction (the way back stops on the other side of the street), and the arrivals board shows the next bus of each line.
 
 - Base URL while developing: `http://127.0.0.1:8000` (interactive page: `/docs`)
 - All bodies are JSON.
@@ -21,7 +22,9 @@ A traffic change (#15) reaches the running buses at once.
 - The paths and status codes follow Microsoft's [Web API design best practices](https://learn.microsoft.com/en-us/azure/architecture/best-practices/api-design).
   Each change made to follow them has a **Why:** note under the endpoint.
 - The stops, segments and lines in the examples match the sample data (`app/db/seed.py`): part of lines 1 and 16,
-  with real stop names and order, and made-up travel times. New items, buses and traffic are only examples.
+  with real stop names and order, and made-up travel times. On the way back every stop in the middle of a line is a
+  twin called `"<name> (opposite)"` (ids 21-37); the end stops are used in both directions. New items, buses and
+  traffic are only examples.
 
 ## Overview
 
@@ -81,6 +84,8 @@ Returns `200 OK`:
     {
       "bus_id": 2,
       "line_name": "16",
+      "direction": 1,
+      "towards": "Central Railway Station",
       "eta_minutes": 1,
       "eta_seconds": 115,
       "delay_seconds": 0,
@@ -89,6 +94,8 @@ Returns `200 OK`:
     {
       "bus_id": 1,
       "line_name": "1",
+      "direction": 1,
+      "towards": "Trimontium",
       "eta_minutes": 5,
       "eta_seconds": 300,
       "delay_seconds": 75,
@@ -97,6 +104,9 @@ Returns `200 OK`:
   ]
 }
 ```
+- `direction` and `towards`: the direction a bus of this line leaves this stop in (`1` = the way there, `-1` = the way
+  back) and the last stop of that direction, like `1 → Trimontium` on a real stop's display. At an end stop it is the
+  direction the bus leaves in after its rest.
 - `eta_seconds`: seconds until the bus reaches this stop = the bus's `remaining_seconds` + the travel time of every
   segment on its path to this stop + the wait at every stop in between (15 s, or 30 s in heavy traffic).
 - `eta_minutes`: the same time in whole minutes, rounded down (115 s = 1 min).
@@ -109,13 +119,18 @@ Returns `200 OK`:
 - `active_lines`: the lines whose route stops here, sorted like numbers, plus `"<line> (detouring)"` for lines whose
   buses pass this stop only because of a detour.
 - A bus standing at this stop is listed with `eta_seconds: 0`.
-- `arrivals` is sorted by `eta_seconds`, soonest first. Only buses that will reach the stop before the end of their
-  current direction are listed.
+- ETAs cover one whole round trip (there, rest at the end, back): a bus that has just left this stop is listed with
+  the time it comes back.
+- `arrivals` holds **only the next bus of each line**, sorted by `eta_seconds`, soonest first. So a stop on one line
+  has at most one row, a stop on two lines at most two.
 - Returns `404` if the stop does not exist.
 
 > **Why:** the path was `/api/stops/{stop_id}/eta`. The guidelines say a URI should name a resource (a noun), and "eta" is
 > a calculated value, not a resource. The stop is the resource, so `GET /api/stops/{stop_id}` returns the stop together
 > with its arrivals. The same URI is also used by `DELETE` (#8), so one stop has one address.
+
+> **Why one bus per line:** a real stop's display shows the next bus of each line, not every bus on the road. With
+> ETAs over a whole round trip, every bus of a line would otherwise be on the board of every stop of that line.
 
 ### 3. List all segments
 
@@ -154,10 +169,11 @@ Returns `200 OK` with one segment in the same shape as #3. Returns `404` if the 
 Returns `200 OK`:
 ```json
 [
-  { "route_id": 1, "line_name": "1", "total_stops": 12 },
-  { "route_id": 2, "line_name": "16", "total_stops": 12 }
+  { "route_id": 1, "line_name": "1", "total_stops": 22 },
+  { "route_id": 2, "line_name": "16", "total_stops": 22 }
 ]
 ```
+`total_stops` counts the different stops of both directions: 12 there + 12 back - the 2 end stops they share.
 
 ### 5. One route with its stops, in order
 
@@ -165,19 +181,43 @@ Returns `200 OK`:
 
 Example: `GET /api/routes/2`
 
-Returns `200 OK` (only the first 3 of the 12 stops are shown here):
+Returns `200 OK`, the stops of each direction in driving order (only the first stops are shown here; each direction
+has 12):
 ```json
 {
   "route_id": 2,
   "line_name": "16",
-  "stops": [
-    { "stop_order": 1, "stop_id": 13, "stop_name": "kv. Yuzhen (Last stop)" },
-    { "stop_order": 2, "stop_id": 1, "stop_name": "kv. Yuzhen" },
-    { "stop_order": 3, "stop_id": 2, "stop_name": "Yuzhen Polah" }
+  "directions": [
+    {
+      "direction": 1,
+      "towards": "Central Railway Station",
+      "stops": [
+        { "stop_order": 1, "stop_id": 13, "stop_name": "kv. Yuzhen (Last stop)" },
+        { "stop_order": 2, "stop_id": 1, "stop_name": "kv. Yuzhen" },
+        { "stop_order": 3, "stop_id": 2, "stop_name": "Yuzhen Polah" }
+      ]
+    },
+    {
+      "direction": -1,
+      "towards": "kv. Yuzhen (Last stop)",
+      "stops": [
+        { "stop_order": 1, "stop_id": 20, "stop_name": "Central Railway Station" },
+        { "stop_order": 2, "stop_id": 31, "stop_name": "Stomatologichen Fakultet (opposite)" }
+      ]
+    }
   ]
 }
 ```
-Returns `404` if the route does not exist.
+- `direction`: `1` = the way there, `-1` = the way back. `towards`: the last stop of that direction.
+- The way back starts at the last stop of the way there and ends at its first stop.
+- Returns `404` if the route does not exist.
+
+> **Why separate stops for each direction:** a real bus going back stops on the other side of the street, at a
+> different stop. GTFS, the format cities publish their timetables in, has an optional `direction_id` (0 or 1) that
+> "provides a way to separate trips by direction", and its best practices say the two directions of a route should
+> not be separate `route_id`s, and a stop should be placed "on the correct side of the street". So here one route
+> has a `direction` column in `route_stops` (1 or -1), and each direction lists its own stops in order.
+> (Sources: gtfs.org Schedule reference, `trips.txt`; Schedule best practices, `route_id` and `stop_lat`/`stop_lon`.)
 
 > **Why:** the path was `/api/routes/{route_id}/stops`. The guidelines organise URIs as collection (`/routes`) and item
 > (`/routes/1`). There was no URI for one route on its own, even though `DELETE /api/routes/{route_id}` (#12) uses it.
@@ -198,6 +238,7 @@ Returns `200 OK`:
     "line_name": "1",
     "status": "MOVING",
     "direction": 1,
+    "towards": "Trimontium",
     "current_stop_id": null,
     "from_stop_name": "kv. Yuzhen",
     "to_stop_name": "Yuzhen Polah",
@@ -209,6 +250,7 @@ Returns `200 OK`:
     "line_name": "1",
     "status": "AT_STOP",
     "direction": 1,
+    "towards": "Trimontium",
     "current_stop_id": 1,
     "from_stop_name": "kv. Yuzhen",
     "to_stop_name": "Yuzhen Polah",
@@ -218,7 +260,8 @@ Returns `200 OK`:
 ```
 - `status`: `MOVING` (driving to the next stop of its line) or `AT_STOP` (waiting at a stop). There is no `BROKEN`
   status; a bus is taken off the road with `DELETE /api/buses/{bus_id}` (#14).
-- `direction`: `1` = from the first stop to the last stop, `-1` = back.
+- `direction`: `1` = the way there, `-1` = the way back (on the other side of the street, with its own stops).
+  `towards`: the last stop of the direction it drives in now.
 - `MOVING`: it drives from `from_stop_name` to `to_stop_name`; `current_stop_id` is `null`.
 - `AT_STOP`: `current_stop_id` is set, `from_stop_name` is the stop it stands at, `to_stop_name` is the stop of its
   line it drives to next.
@@ -337,6 +380,8 @@ Returns `201 Created` with the header `Location: /api/routes/3`:
 - Returns `404` if any stop id does not exist.
 - Returns `422` if `line_name` is blank or longer than 50 characters, there are fewer than 2 stops, or a stop appears
   more than once.
+- Not built yet. Since every direction has its own stops (Dec 15), the body will need a stop list for each direction;
+  the exact shape is decided when this endpoint is built.
 
 ### 12. Delete a route
 
@@ -372,6 +417,7 @@ route, where it waits 15 s like at any stop. The body has the same shape as #6:
   "line_name": "1",
   "status": "AT_STOP",
   "direction": 1,
+  "towards": "Trimontium",
   "current_stop_id": 1,
   "from_stop_name": "kv. Yuzhen",
   "to_stop_name": "Yuzhen Polah",
@@ -425,7 +471,8 @@ The database and the in-memory graph change at once. A bus already on the segmen
 | Clock | one tick per second (asyncio background task) |
 | Segment time | `round(base_time_seconds * traffic_multiplier)`, at least 1 s |
 | Wait at an intermediate stop | 15 s; 30 s ("rush hour") if the segment just driven or the next one has `traffic_multiplier > 1.0` |
-| Rest at the end of the line | 60 s, then the bus drives back (`direction` flips) |
+| Stops of each direction | the way there and the way back have their own stops (the other side of the street); the two end stops are shared |
+| Rest at the end of the line | 60 s, then the bus drives back on the other direction's stops (`direction` flips) |
 | Shift | 10 single trips (5 there + 5 back), then the bus leaves the road |
 | Path between two route stops | Dijkstra on `current_traversal_seconds`; on a tie the path with fewer segments wins |
 | Detour | the chosen path between two route stops is not the direct segment |

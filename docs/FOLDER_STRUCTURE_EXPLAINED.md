@@ -20,7 +20,7 @@ D:\Mentorship\
 │   │   ├── __init__.py         Imports every table, so create_all() sees all of them
 │   │   ├── message.py          messages: the hello world row
 │   │   ├── route.py            routes: bus lines
-│   │   ├── route_stop.py       route_stops: the stops of a line, in order
+│   │   ├── route_stop.py       route_stops: the stops of a line in each direction, in order
 │   │   ├── segment.py          segments: roads between stops
 │   │   ├── stop.py             stops: bus stops
 │   │   └── user.py             users: logins, with hashed passwords and a role
