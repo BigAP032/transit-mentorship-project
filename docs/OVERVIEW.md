@@ -87,7 +87,7 @@ without a server or a database.
 | File | What it is | Its job | Uses |
 |---|---|---|---|
 | `load_env.py` | helper | `read_env()` / `load_env()`: copy `.env` into the environment, never printing values | (none) |
-| `create_user.py` | script | asks for a username, role and hidden password, saves the user (`python create_user.py`) | `core/security`, `db/database` |
+| `create_user.py` | script | asks for a username, role and hidden password, saves the user (`python create_user.py`) | `core/security`, `db/database`, `models` |
 | `run_simulation.py` | demo script | prints one bus per line moving second by second, without the server | `db/database`, `services/simulation` |
 | `check_secrets.py` | safety script | fails if `.env`, a value from `.env` or the `brain/` folder is about to go into Git | `load_env.py` |
 
