@@ -11,8 +11,8 @@ http:
     data: '{ "route_id": 2 }'
   auth:
     type: basic
-    username: ""
-    password: ""
+    username: "{{?Username}}"
+    password: "{{?Password}}"
 
 settings:
   encodeUrl: true
