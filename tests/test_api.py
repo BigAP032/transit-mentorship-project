@@ -49,21 +49,24 @@ def test_hello_returns_hello_world():
 
 
 def test_list_stops_returns_sample_stops():
-    """GET /api/stops answers 200 OK with the 20 sample stops, in id order."""
+    """GET /api/stops answers 200 OK with the 37 sample stops, in id order: the 20 stops of the
+    way there first, then the 17 "(opposite)" stops of the way back."""
     response = client.get("/api/stops", auth=VIEWER)
     assert response.status_code == 200
     stops = response.json()
-    assert [stop["id"] for stop in stops] == list(range(1, 21))
+    assert [stop["id"] for stop in stops] == list(range(1, 38))
     assert stops[0]["name"] == "kv. Yuzhen"
     assert stops[19]["name"] == "Central Railway Station"
+    assert stops[20]["name"] == "Baykal (opposite)"
+    assert stops[36]["name"] == "kv. Yuzhen (opposite)"
 
 
 def test_list_segments():
-    """GET /api/segments answers 200 OK with the 38 sample segments, in id order."""
+    """GET /api/segments answers 200 OK with the 39 sample segments, in id order."""
     response = client.get("/api/segments", auth=VIEWER)
     assert response.status_code == 200
     segments = response.json()
-    assert len(segments) == 38
+    assert len(segments) == 39
     assert segments[0] == {  # kv. Yuzhen -> Yuzhen Polah
         "id": 1, "from_stop_id": 1, "to_stop_id": 2, "base_time_seconds": 60,
         "traffic_multiplier": 1.0, "current_traversal_seconds": 60,
@@ -71,22 +74,22 @@ def test_list_segments():
 
 
 def test_get_one_segment():
-    """GET /api/segments/3 is Yuzhen Polah (2) -> CDG Valentina (3); an unknown id is 404."""
+    """GET /api/segments/3 is CDG Valentina (3) -> Asen Hristoforov St (4); an unknown id is 404."""
     response = client.get("/api/segments/3", auth=VIEWER)
     assert response.status_code == 200
-    assert (response.json()["from_stop_id"], response.json()["to_stop_id"]) == (2, 3)
+    assert (response.json()["from_stop_id"], response.json()["to_stop_id"]) == (3, 4)
     response = client.get("/api/segments/999", auth=VIEWER)
     assert response.status_code == 404
     assert response.json() == {"detail": "Segment 999 not found"}
 
 
 def test_patch_adds_a_traffic_jam():
-    """PATCH changes the traffic: 60 s x 2.5 = 150 s. The test sets it back to 1.0 at the end."""
+    """PATCH changes the traffic: 90 s x 2.5 = 225 s. The test sets it back to 1.0 at the end."""
     try:
         response = client.patch("/api/segments/3", json={"traffic_multiplier": 2.5}, auth=OPERATOR)
         assert response.status_code == 200
         assert response.json()["traffic_multiplier"] == 2.5
-        assert response.json()["current_traversal_seconds"] == 150
+        assert response.json()["current_traversal_seconds"] == 225
         # Saved in PostgreSQL: a new request reads the new value.
         assert client.get("/api/segments/3", auth=VIEWER).json()["traffic_multiplier"] == 2.5
     finally:
@@ -198,25 +201,34 @@ def test_password_is_checked_once_per_request(monkeypatch):
 
 
 def test_list_routes():
-    """GET /api/routes answers 200 OK with lines 1 and 16, 12 stops each."""
+    """GET /api/routes answers 200 OK with lines 1 and 16: 12 stops there + 12 back - the 2 end
+    stops they share = 22 different stops each."""
     response = client.get("/api/routes", auth=VIEWER)
     assert response.status_code == 200
     assert response.json() == [
-        {"route_id": 1, "line_name": "1", "total_stops": 12},
-        {"route_id": 2, "line_name": "16", "total_stops": 12},
+        {"route_id": 1, "line_name": "1", "total_stops": 22},
+        {"route_id": 2, "line_name": "16", "total_stops": 22},
     ]
 
 
 def test_get_one_route():
-    """GET /api/routes/2 is line 16 with its 12 stops in order; an unknown id is 404."""
+    """GET /api/routes/2 is line 16: 12 stops there, then 12 back on the other side of the street,
+    each in driving order; an unknown id is 404."""
     response = client.get("/api/routes/2", auth=VIEWER)
     assert response.status_code == 200
     route = response.json()
-    assert (route["route_id"], route["line_name"], len(route["stops"])) == (2, "16", 12)
-    assert route["stops"][:3] == [  # the same as the example in docs/API.md
+    assert (route["route_id"], route["line_name"]) == (2, "16")
+    there, back = route["directions"]
+    assert (there["direction"], there["towards"], len(there["stops"])) == (1, "Central Railway Station", 12)
+    assert there["stops"][:3] == [  # the same as the example in docs/API.md
         {"stop_order": 1, "stop_id": 13, "stop_name": "kv. Yuzhen (Last stop)"},
         {"stop_order": 2, "stop_id": 1, "stop_name": "kv. Yuzhen"},
         {"stop_order": 3, "stop_id": 2, "stop_name": "Yuzhen Polah"},
+    ]
+    assert (back["direction"], back["towards"], len(back["stops"])) == (-1, "kv. Yuzhen (Last stop)", 12)
+    assert back["stops"][:2] == [
+        {"stop_order": 1, "stop_id": 20, "stop_name": "Central Railway Station"},
+        {"stop_order": 2, "stop_id": 31, "stop_name": "Stomatologichen Fakultet (opposite)"},
     ]
     assert client.get("/api/routes/99", auth=VIEWER).status_code == 404
 
@@ -275,20 +287,47 @@ def test_post_buses_and_see_them_on_the_board(monkeypatch):
         assert second.headers["Location"] == "/api/buses/2"
         assert second.json() == {
             "bus_id": 2, "route_id": 1, "line_name": "1", "status": "AT_STOP", "direction": 1,
-            "current_stop_id": 1, "from_stop_name": "kv. Yuzhen", "to_stop_name": "Yuzhen Polah",
-            "seconds_left": 15,
+            "towards": "Trimontium", "current_stop_id": 1, "from_stop_name": "kv. Yuzhen",
+            "to_stop_name": "Yuzhen Polah", "seconds_left": 15,
         }
 
         board = live.get(f"/api/stops/{ASEN_HRISTOFOROV}", auth=VIEWER).json()
         assert board["arrivals"] == [  # soonest first
-            {"bus_id": 2, "line_name": "1", "eta_minutes": 4, "eta_seconds": 255, "delay_seconds": 0,
-             "is_detouring": False},
-            {"bus_id": 1, "line_name": "16", "eta_minutes": 5, "eta_seconds": 330, "delay_seconds": 0,
-             "is_detouring": False},
+            {"bus_id": 2, "line_name": "1", "direction": 1, "towards": "Trimontium", "eta_minutes": 4,
+             "eta_seconds": 255, "delay_seconds": 0, "is_detouring": False},
+            {"bus_id": 1, "line_name": "16", "direction": 1, "towards": "Central Railway Station",
+             "eta_minutes": 5, "eta_seconds": 330, "delay_seconds": 0, "is_detouring": False},
         ]
         # GET /api/buses/{id} answers the same bus the POST made.
         assert live.get("/api/buses/2", auth=VIEWER).json() == second.json()
         assert live.get("/api/buses/99", auth=VIEWER).status_code == 404
+
+
+def test_board_shows_only_the_next_bus_of_each_line(monkeypatch):
+    """Two buses on line 1 and one on line 16: the board has one row per line, like a real stop."""
+    monkeypatch.setattr(clock, "SIMULATION_SPEED", FROZEN)
+    with TestClient(app) as live:
+        for route_id in (1, 1, 2):
+            assert live.post("/api/buses", json={"route_id": route_id}, auth=OPERATOR).status_code == 201
+        arrivals = live.get(f"/api/stops/{ASEN_HRISTOFOROV}", auth=VIEWER).json()["arrivals"]
+        assert [(arrival["line_name"], arrival["eta_seconds"]) for arrival in arrivals] == [("1", 255), ("16", 330)]
+
+
+def test_board_at_the_end_and_on_the_way_back(monkeypatch):
+    """A new line 1 bus reaches Trimontium (12) at 1035 s and leaves it towards kv. Yuzhen; it reaches
+    Baykal (opposite) (21) at 1035 + 60 rest + 90 = 1185 s. It stands at kv. Yuzhen (1) now: ETA 0."""
+    monkeypatch.setattr(clock, "SIMULATION_SPEED", FROZEN)
+    with TestClient(app) as live:
+        live.post("/api/buses", json={"route_id": 1}, auth=OPERATOR)
+
+        def next_bus(stop_id):
+            arrival = live.get(f"/api/stops/{stop_id}", auth=VIEWER).json()["arrivals"][0]
+            return arrival["eta_seconds"], arrival["direction"], arrival["towards"]
+
+        assert next_bus(1) == (0, 1, "Trimontium")
+        assert next_bus(12) == (1035, -1, "kv. Yuzhen")
+        assert next_bus(21) == (1185, -1, "kv. Yuzhen")
+        assert live.get("/api/stops/13", auth=VIEWER).json()["arrivals"] == []  # line 16 only
 
 
 def test_post_bus_needs_an_operator(monkeypatch):
@@ -342,14 +381,14 @@ def test_clock_survives_a_failing_tick(monkeypatch):
 
 
 def test_traffic_jam_reaches_the_running_buses(monkeypatch):
-    """A PATCH changes the ETA of a running bus at once: segment 3 x2.5 adds 90 s (ETA 345, delay 90)."""
+    """A PATCH changes the ETA of a running bus at once: segment 3 (90 s) x2.5 adds 135 s (ETA 390, delay 135)."""
     monkeypatch.setattr(clock, "SIMULATION_SPEED", FROZEN)
     with TestClient(app) as live:
         live.post("/api/buses", json={"route_id": 1}, auth=OPERATOR)
         try:
             live.patch("/api/segments/3", json={"traffic_multiplier": 2.5}, auth=OPERATOR)
             arrival = live.get(f"/api/stops/{ASEN_HRISTOFOROV}", auth=VIEWER).json()["arrivals"][0]
-            assert (arrival["eta_seconds"], arrival["delay_seconds"]) == (345, 90)
+            assert (arrival["eta_seconds"], arrival["delay_seconds"]) == (390, 135)
         finally:
             live.patch("/api/segments/3", json={"traffic_multiplier": 1.0}, auth=OPERATOR)
         arrival = live.get(f"/api/stops/{ASEN_HRISTOFOROV}", auth=VIEWER).json()["arrivals"][0]

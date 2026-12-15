@@ -43,7 +43,7 @@ def reload_network(session):
 # Puts a new bus at the first stop of the route. Returns the bus, or None if the route doesn't exist.
 def add_bus(route_id):
     with lock:
-        if route_id not in state["network"].route_stops:
+        if route_id not in state["network"].line_names:
             return None
         bus = new_bus(state["next_bus_id"], route_id)
         state["next_bus_id"] += 1

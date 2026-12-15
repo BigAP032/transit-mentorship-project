@@ -23,20 +23,21 @@ stop_ids = {name: stop_id for stop_id, name in network.stop_names.items()}
 watched_stop_id = stop_ids[WATCHED_STOP]
 
 # 2. One bus at the first stop of each line.
-buses = [new_bus(bus_id, route_id) for bus_id, route_id in enumerate(network.route_stops, start=1)]
+buses = [new_bus(bus_id, route_id) for bus_id, route_id in enumerate(network.line_names, start=1)]
 
 # 3. Every second: print where each bus is and its ETA at the watched stop, then move the buses.
 for second in range(SECONDS + 1):
     for bus in buses:
         line = network.line_names[bus.route_id]
-        stop_name = network.stop_names[network.route_stops[bus.route_id][bus.stop_index]]
+        stops = network.route_stops[(bus.route_id, bus.direction)]
+        stop_name = network.stop_names[stops[bus.stop_index]]
         if bus.status == "AT_STOP":
             where = f"waiting at {stop_name}, {bus.seconds_left} s left"
         else:
             where = f"driving to {stop_name}, {bus.seconds_left} s left"
         result = eta_and_delay(bus, watched_stop_id, network)
         if result is None:
-            eta_text = "not before the end of the line"
+            eta_text = "not on this line"
         else:
             eta, delay = result
             eta_text = f"ETA {eta} s, delay {delay} s"

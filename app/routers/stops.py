@@ -25,7 +25,18 @@ def line_order(line_name):
     return (0, int(line_name)) if line_name.isdigit() else (1, line_name)
 
 
-# GET /api/stops/{stop_id}: the stop with its live arrivals board, soonest bus first, or 404.
+# The direction a bus of this route leaves the stop in, and the last stop of that direction.
+# Every stop of a route is a "leaving" stop in exactly one direction: a stop in the middle is on
+# one side of the street only, and an end stop is where the bus turns and leaves the other way.
+def leaving_direction(network, route_id, stop_id):
+    for direction in (1, -1):
+        stops = network.route_stops[(route_id, direction)]
+        if stop_id in stops[:-1]:
+            return direction, network.stop_names[stops[-1]]
+
+
+# GET /api/stops/{stop_id}: the stop with its live arrivals board, or 404.
+# The board shows only the next bus of each line, soonest first, like the boards at real stops.
 # It works on a snapshot of the buses, so the clock doesn't wait while the ETAs are worked out.
 @router.get("/api/stops/{stop_id}")
 def get_stop(stop_id: int):
@@ -37,11 +48,14 @@ def get_stop(stop_id: int):
     for bus in buses:
         result = eta_and_delay(bus, stop_id, network)
         if result is None:
-            continue  # this bus doesn't reach the stop before the end of its line
+            continue  # this stop is not on the bus's line
         eta_seconds, delay_seconds = result
+        direction, towards = leaving_direction(network, bus.route_id, stop_id)
         arrivals.append({
             "bus_id": bus.bus_id,
             "line_name": network.line_names[bus.route_id],
+            "direction": direction,
+            "towards": towards,
             "eta_minutes": eta_seconds // 60,  # rounded down: 115 s = 1 min
             "eta_seconds": eta_seconds,
             "delay_seconds": delay_seconds,
@@ -49,11 +63,16 @@ def get_stop(stop_id: int):
         })
     arrivals.sort(key=lambda arrival: arrival["eta_seconds"])
 
-    # The lines whose route stops here.
-    lines = {network.line_names[route_id] for route_id, stops in network.route_stops.items() if stop_id in stops}
+    # Only the next bus of each line: the first one of each line in the sorted list.
+    next_buses = {}
+    for arrival in arrivals:
+        next_buses.setdefault(arrival["line_name"], arrival)
+
+    # The lines whose route stops here (in either direction).
+    lines = {network.line_names[route_id] for (route_id, _), stops in network.route_stops.items() if stop_id in stops}
     return {
         "stop_id": stop_id,
         "stop_name": network.stop_names[stop_id],
         "active_lines": sorted(lines, key=line_order),
-        "arrivals": arrivals,
+        "arrivals": list(next_buses.values()),
     }

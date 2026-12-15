@@ -12,15 +12,16 @@ router = APIRouter()
 # A bus in the shape the API sends back (see docs/API.md #17).
 # AT_STOP: it stands at from_stop and drives to to_stop next. MOVING: it drives from_stop -> to_stop.
 # seconds_left is the rest of the wait (AT_STOP) or of the drive (MOVING).
+# towards is the last stop of the direction it drives in now.
 def bus_to_dict(bus, network):
-    stops = network.route_stops[bus.route_id]
+    stops = network.route_stops[(bus.route_id, bus.direction)]
     if bus.status == "AT_STOP":
         current_stop_id = stops[bus.stop_index]
         from_stop_id = current_stop_id
-        to_stop_id = stops[bus.stop_index + bus.direction]
+        to_stop_id = stops[bus.stop_index + 1]
     else:
         current_stop_id = None
-        from_stop_id = stops[bus.stop_index - bus.direction]
+        from_stop_id = stops[bus.stop_index - 1]
         to_stop_id = stops[bus.stop_index]
     return {
         "bus_id": bus.bus_id,
@@ -28,6 +29,7 @@ def bus_to_dict(bus, network):
         "line_name": network.line_names[bus.route_id],
         "status": bus.status,
         "direction": bus.direction,
+        "towards": network.stop_names[stops[-1]],
         "current_stop_id": current_stop_id,
         "from_stop_name": network.stop_names[from_stop_id],
         "to_stop_name": network.stop_names[to_stop_id],
