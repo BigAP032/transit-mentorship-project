@@ -635,16 +635,19 @@ def test_cant_close_a_stop_a_bus_drives_to(monkeypatch):
 
 def test_cant_close_an_end_stop():
     """Trimontium (12) is where line 1 turns: 409. An unknown stop is 404, a wrong body 422, a viewer 403."""
-    response = client.patch(f"/api/stops/{TRIMONTIUM}", json={"is_closed": True}, auth=OPERATOR)
-    assert response.status_code == 409
-    assert response.json() == {
-        "detail": "Not saved, because line 1 would lose an end stop (the bus turns there, so it can't be closed)"}
-    assert client.patch("/api/stops/999", json={"is_closed": True}, auth=OPERATOR).status_code == 404
-    for body in [{}, {"is_closed": "maybe"}, {"is_closed": True, "name": "x"}]:
-        assert client.patch(f"/api/stops/{YUZHEN_POLAH}", json=body, auth=OPERATOR).status_code == 422
-    assert client.patch(f"/api/stops/{YUZHEN_POLAH}", json={"is_closed": True}, auth=VIEWER).status_code == 403
-    assert client.patch(f"/api/stops/{YUZHEN_POLAH}", json={"is_closed": True}).status_code == 401
-    assert not any(stop["is_closed"] for stop in client.get("/api/stops", auth=VIEWER).json())
+    try:
+        response = client.patch(f"/api/stops/{TRIMONTIUM}", json={"is_closed": True}, auth=OPERATOR)
+        assert response.status_code == 409
+        assert response.json() == {
+            "detail": "Not saved, because line 1 would lose an end stop (the bus turns there, so it can't be closed)"}
+        assert client.patch("/api/stops/999", json={"is_closed": True}, auth=OPERATOR).status_code == 404
+        for body in [{}, {"is_closed": "maybe"}, {"is_closed": True, "name": "x"}]:
+            assert client.patch(f"/api/stops/{YUZHEN_POLAH}", json=body, auth=OPERATOR).status_code == 422
+        assert client.patch(f"/api/stops/{YUZHEN_POLAH}", json={"is_closed": True}, auth=VIEWER).status_code == 403
+        assert client.patch(f"/api/stops/{YUZHEN_POLAH}", json={"is_closed": True}).status_code == 401
+        assert not any(stop["is_closed"] for stop in client.get("/api/stops", auth=VIEWER).json())
+    finally:
+        delete_rows()  # opens anything a failing test closed
 
 
 def test_close_a_segment_and_open_it_again(monkeypatch):
@@ -715,21 +718,31 @@ def test_delete_a_segment_and_a_stop(monkeypatch):
             delete_rows(segment_ids=segments, stop_ids=stops)
 
 
-def test_cant_delete_what_a_line_needs():
+def test_cant_delete_what_a_line_needs(monkeypatch):
     """A stop in use is 409; the only road between two stops of a line is 409; a viewer 403;
-    unknown ids 404. Nothing is deleted."""
-    in_use = client.delete("/api/stops/13", auth=OPERATOR)  # kv. Yuzhen (Last stop): on line 16, with segments
-    assert in_use.status_code == 409
-    assert in_use.json() == {"detail": "Not deleted, because a segment still uses stop 13"}
-    road = client.delete(f"/api/segments/{CDG_TO_ASEN}", auth=OPERATOR)
-    assert road.status_code == 409
-    assert road.json() == {"detail": "Not deleted, because line 1 would have no road from "
-                                     "CDG Valentina (3) to Asen Hristoforov St (4)"}
-    assert client.delete(f"/api/segments/{CDG_TO_ASEN}", auth=VIEWER).status_code == 403
-    assert client.delete("/api/segments/999", auth=OPERATOR).status_code == 404
-    assert client.delete("/api/stops/999", auth=OPERATOR).status_code == 404
-    assert len(client.get("/api/segments", auth=VIEWER).json()) == 39
-    assert len(client.get("/api/stops", auth=VIEWER).json()) == 37
+    unknown ids 404. Nothing is deleted. It uses its own line 99, so a broken check can't delete
+    sample data for good."""
+    monkeypatch.setattr(clock, "SIMULATION_SPEED", FROZEN)
+    stops, segments = [], []
+    with TestClient(app) as live:
+        try:
+            in_use = live.delete("/api/stops/13", auth=OPERATOR)  # kv. Yuzhen (Last stop): on line 16
+            assert in_use.status_code == 409
+            assert in_use.json() == {"detail": "Not deleted, because a segment still uses stop 13"}
+            stops, segments = add_small_network(live)
+            p, q, r = stops
+            live.post("/api/routes", json={"line_name": TEST_LINE, "stops_there": [p, q, r], "stops_back": [r, p]},
+                      auth=OPERATOR)
+            q_to_r = segments[1]
+            road = live.delete(f"/api/segments/{q_to_r}", auth=OPERATOR)
+            assert road.status_code == 409
+            assert road.json() == {"detail": f"Not deleted, because line 99 would have no road from Q ({q}) to R ({r})"}
+            assert live.get(f"/api/segments/{q_to_r}", auth=VIEWER).status_code == 200  # still there
+            assert live.delete(f"/api/segments/{q_to_r}", auth=VIEWER).status_code == 403
+            assert live.delete("/api/segments/999", auth=OPERATOR).status_code == 404
+            assert live.delete("/api/stops/999", auth=OPERATOR).status_code == 404
+        finally:
+            delete_rows(segment_ids=segments, stop_ids=stops)
 
 
 
