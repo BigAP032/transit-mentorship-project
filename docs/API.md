@@ -10,6 +10,11 @@ The requests the API accepts and an example response for each.
 The simulation runs inside the server: it starts with **no buses**, and every `POST /api/buses` puts one on the road.
 A traffic change (#15) reaches the running buses at once. Since Dec 15 every line has its own stops for each
 direction (the way back stops on the other side of the street), and the arrivals board shows the next bus of each line.
+Since Dec 21 the network can be changed over HTTP: every POST and DELETE below is built (🔒), plus closing and opening
+a stop (#18) or a segment (#15). A closed stop or segment is **remembered** (it stays in the database, `is_closed: true`)
+and the buses take the fastest other road until it is opened again. **Every change is checked before it is saved**:
+if a line would be left with no road between two of its stops, lose an end stop, or a bus is in the way, the answer is
+`409` and nothing changes.
 
 - Base URL while developing: `http://127.0.0.1:8000` (interactive page: `/docs`)
 - All bodies are JSON.
@@ -39,17 +44,18 @@ direction (the way back stops on the other side of the street), and the arrivals
 | 6 | GET | `/api/buses?route_id=1` | Buses on the road right now | login | 200 | 401 |
 | 17 | GET | `/api/buses/{bus_id}` | One bus | login | 200 | 401, 404 |
 | 7 | POST | `/api/stops` | Add a stop | 🔒 | 201 | 401, 403, 422 |
-| 8 | DELETE | `/api/stops/{stop_id}` | Delete a stop | 🔒 | 204 | 401, 403, 404, 409 |
+| 8 | DELETE | `/api/stops/{stop_id}` | Delete a stop for good | 🔒 | 204 | 401, 403, 404, 409 |
+| 18 | PATCH | `/api/stops/{stop_id}` | Close a stop or open it again | 🔒 | 200 | 401, 403, 404, 409, 422 |
 | 9 | POST | `/api/segments` | Add a segment (graph edge) | 🔒 | 201 | 401, 403, 404, 422 |
-| 10 | DELETE | `/api/segments/{segment_id}` | Delete a segment (street closed) | 🔒 | 204 | 401, 403, 404 |
-| 11 | POST | `/api/routes` | Add a route (bus line) | 🔒 | 201 | 401, 403, 404, 422 |
+| 10 | DELETE | `/api/segments/{segment_id}` | Delete a segment for good | 🔒 | 204 | 401, 403, 404, 409 |
+| 11 | POST | `/api/routes` | Add a route (bus line) | 🔒 | 201 | 401, 403, 404, 409, 422 |
 | 12 | DELETE | `/api/routes/{route_id}` | Delete a route | 🔒 | 204 | 401, 403, 404, 409 |
 | 13 | POST | `/api/buses` | Put a new bus on the road | 🔒 | 201 | 401, 403, 404, 422 |
 | 14 | DELETE | `/api/buses/{bus_id}` | Take a bus off the road | 🔒 | 204 | 401, 403, 404 |
-| 15 | PATCH | `/api/segments/{segment_id}` | Change the traffic on a segment | 🔒 | 200 | 401, 403, 404, 422 |
+| 15 | PATCH | `/api/segments/{segment_id}` | Change the traffic on a segment, close it or open it again | 🔒 | 200 | 401, 403, 404, 409, 422 |
 
 Numbers 1-15 are the original endpoints. 16 and 17 were added so that the `Location` header of #9 and #13 points
-to a URL that answers a GET (see the **Why:** notes there).
+to a URL that answers a GET (see the **Why:** notes there). 18 was added on Dec 21 for closing a stop.
 
 ---
 
@@ -62,11 +68,11 @@ to a URL that answers a GET (see the **Why:** notes there).
 Returns `200 OK`:
 ```json
 [
-  { "id": 1, "name": "kv. Yuzhen" },
-  { "id": 2, "name": "Yuzhen Polah" }
+  { "id": 1, "name": "kv. Yuzhen", "is_closed": false },
+  { "id": 2, "name": "Yuzhen Polah", "is_closed": false }
 ]
 ```
-With no stops in the database it returns `[]`.
+With no stops in the database it returns `[]`. Closed stops are listed too, with `"is_closed": true` (see #18).
 
 ### 2. One stop with its arrivals board
 
@@ -79,6 +85,7 @@ Returns `200 OK`:
 {
   "stop_id": 4,
   "stop_name": "Asen Hristoforov St",
+  "is_closed": false,
   "active_lines": ["1", "16"],
   "arrivals": [
     {
@@ -114,8 +121,9 @@ Returns `200 OK`:
   traffic (base times) and 15 s at every route stop, along the route's own stops. So it is the delay **from now on**:
   it does not remember delay the bus built up earlier.
 - `is_detouring`: the bus reaches this stop by another way than the direct segment of its route, because that
-  segment is closed or so jammed that another way is faster. The sample data has only one way between any two
-  stops, so it has no detours, and this repo always answers `false`.
+  segment is closed or so jammed that another way is faster. This repo always answers `false` for now, even when
+  a bus drives a detour (detours are possible since Dec 21; working this out is a later step).
+- `is_closed`: `true` if the stop is closed (#18). A closed stop has no `active_lines` and no `arrivals`.
 - `active_lines`: the lines whose route stops here, sorted like numbers, plus `"<line> (detouring)"` for lines whose
   buses pass this stop only because of a detour.
 - A bus standing at this stop is listed with `eta_seconds: 0`.
@@ -145,10 +153,13 @@ Returns `200 OK`:
     "to_stop_id": 5,
     "base_time_seconds": 60,
     "traffic_multiplier": 1.0,
-    "current_traversal_seconds": 60
+    "current_traversal_seconds": 60,
+    "is_closed": false
   }
 ]
 ```
+`is_closed`: `true` if the segment is closed (#15): no bus drives on it until it is opened again.
+
 `current_traversal_seconds` = `round(base_time_seconds * traffic_multiplier)`, at least 1. It is calculated, not stored.
 Python's `round()` sends .5 to the nearest even number (`22.5` → `22`).
 
@@ -192,17 +203,17 @@ has 12):
       "direction": 1,
       "towards": "Central Railway Station",
       "stops": [
-        { "stop_order": 1, "stop_id": 13, "stop_name": "kv. Yuzhen (Last stop)" },
-        { "stop_order": 2, "stop_id": 1, "stop_name": "kv. Yuzhen" },
-        { "stop_order": 3, "stop_id": 2, "stop_name": "Yuzhen Polah" }
+        { "stop_order": 1, "stop_id": 13, "stop_name": "kv. Yuzhen (Last stop)", "is_closed": false },
+        { "stop_order": 2, "stop_id": 1, "stop_name": "kv. Yuzhen", "is_closed": false },
+        { "stop_order": 3, "stop_id": 2, "stop_name": "Yuzhen Polah", "is_closed": false }
       ]
     },
     {
       "direction": -1,
       "towards": "kv. Yuzhen (Last stop)",
       "stops": [
-        { "stop_order": 1, "stop_id": 20, "stop_name": "Central Railway Station" },
-        { "stop_order": 2, "stop_id": 31, "stop_name": "Stomatologichen Fakultet (opposite)" }
+        { "stop_order": 1, "stop_id": 20, "stop_name": "Central Railway Station", "is_closed": false },
+        { "stop_order": 2, "stop_id": 31, "stop_name": "Stomatologichen Fakultet (opposite)", "is_closed": false }
       ]
     }
   ]
@@ -210,6 +221,8 @@ has 12):
 ```
 - `direction`: `1` = the way there, `-1` = the way back. `towards`: the last stop of that direction.
 - The way back starts at the last stop of the way there and ends at its first stop.
+- A closed stop is still listed, with `"is_closed": true`: the route remembers it, and the buses stop there again once
+  it is opened (#18).
 - Returns `404` if the route does not exist.
 
 > **Why separate stops for each direction:** a real bus going back stops on the other side of the street, at a
@@ -293,11 +306,12 @@ Request body:
   "name": "Plovdiv Airport"
 }
 ```
-Returns `201 Created` with the header `Location: /api/stops/21`:
+Returns `201 Created` with the header `Location: /api/stops/38`:
 ```json
 {
-  "id": 21,
-  "name": "Plovdiv Airport"
+  "id": 38,
+  "name": "Plovdiv Airport",
+  "is_closed": false
 }
 ```
 - Spaces at the start and end of `name` are removed. Then it must be 1-100 characters, so `""` and `"   "` are `422`.
@@ -310,10 +324,11 @@ Returns `201 Created` with the header `Location: /api/stops/21`:
 
 `DELETE /api/stops/{stop_id}`
 
-Returns `204 No Content` with an empty body. The in-memory graph is updated at once.
+Deletes the stop for good, e.g. one added by mistake. To take a stop out of service for a while, close it (#18):
+then it is remembered.
 
-Returns `404` if the stop does not exist, `409` if a segment or a route still uses it, or a bus stands at it or drives
-to it.
+Returns `204 No Content` with an empty body. Returns `404` if the stop does not exist, `409` if a segment or a route
+still uses it (so no bus can stand at it or drive to it either).
 
 > **Why:** this returned `200` with a message before. The guidelines list `204 No Content` for a successful delete:
 > the resource is gone, so there is nothing to send back. The same applies to every DELETE below (#10, #12, #14).
@@ -331,15 +346,16 @@ Request body:
   "traffic_multiplier": 1.0
 }
 ```
-Returns `201 Created` with the header `Location: /api/segments/39`:
+Returns `201 Created` with the header `Location: /api/segments/40`:
 ```json
 {
-  "id": 39,
+  "id": 40,
   "from_stop_id": 4,
   "to_stop_id": 5,
   "base_time_seconds": 60,
   "traffic_multiplier": 1.0,
-  "current_traversal_seconds": 60
+  "current_traversal_seconds": 60,
+  "is_closed": false
 }
 ```
 - A segment is one-way. A two-way street is two segments.
@@ -352,36 +368,46 @@ Returns `201 Created` with the header `Location: /api/segments/39`:
 
 `DELETE /api/segments/{segment_id}`
 
-Simulates a street closed for repairs. The segment is removed from the in-memory graph at once, so Dijkstra routes the
-next buses around it. A bus already driving on it finishes it.
+Deletes the segment for good, e.g. one added by mistake. For a street closed for a while, close it instead (#15):
+then it is remembered. The segment is removed from the in-memory graph at once, so Dijkstra routes the next buses
+around it. A bus already driving on it finishes it.
 
-Returns `204 No Content` with an empty body. Returns `404` if the segment does not exist.
+Returns `204 No Content` with an empty body. Returns `404` if the segment does not exist, `409` if a line would be
+left with no road between two of its stops.
 
 ### 11. Add a route (a bus line)
 
 `POST /api/routes`
 
-Request body, the line name and the stop ids in driving order:
+Request body, the line name and the stop ids of each direction in driving order:
 ```json
 {
-  "line_name": "16",
-  "stop_ids": [13, 1, 2, 3, 4, 14]
+  "line_name": "5",
+  "stops_there": [38, 39, 40],
+  "stops_back": [40, 38]
 }
 ```
-Returns `201 Created` with the header `Location: /api/routes/3`:
+Returns `201 Created` with the header `Location: /api/routes/3` and the route in the same shape as #5:
 ```json
 {
   "route_id": 3,
-  "line_name": "16",
-  "total_stops": 6,
-  "stop_ids": [13, 1, 2, 3, 4, 14]
+  "line_name": "5",
+  "directions": [
+    { "direction": 1, "towards": "C", "stops": [
+      { "stop_order": 1, "stop_id": 38, "stop_name": "A", "is_closed": false },
+      { "stop_order": 2, "stop_id": 39, "stop_name": "B", "is_closed": false },
+      { "stop_order": 3, "stop_id": 40, "stop_name": "C", "is_closed": false } ] },
+    { "direction": -1, "towards": "A", "stops": [
+      { "stop_order": 1, "stop_id": 40, "stop_name": "C", "is_closed": false },
+      { "stop_order": 2, "stop_id": 38, "stop_name": "A", "is_closed": false } ] }
+  ]
 }
 ```
+- The bus turns at the end stops, so `stops_back` starts where `stops_there` ends and ends where it starts.
 - Returns `404` if any stop id does not exist.
-- Returns `422` if `line_name` is blank or longer than 50 characters, there are fewer than 2 stops, or a stop appears
-  more than once.
-- Not built yet. Since every direction has its own stops (Dec 15), the body will need a stop list for each direction;
-  the exact shape is decided when this endpoint is built.
+- Returns `422` if `line_name` is blank or longer than 50 characters, a direction has fewer than 2 stops, a stop
+  appears more than once in a direction, the end stops don't meet, or the body has an unknown field.
+- Returns `409` (nothing is saved) if there is no road from a stop to the next one, or an end stop is closed.
 
 ### 12. Delete a route
 
@@ -389,10 +415,12 @@ Returns `201 Created` with the header `Location: /api/routes/3`:
 
 Returns `204 No Content` with an empty body.
 
-Returns `404` if the route does not exist, `409` if a bus is still driving on the route.
+Returns `404` if the route does not exist, `409` if a bus is still driving on the route: take its buses off the road
+first (#14). Its stops stay; only the route and its list of stops are deleted. After that, `POST /api/buses` for it is
+`404`.
 
-Note: the dispatcher keeps 5 buses on every route, so a route in service always answers `409`. To delete it, delete
-its buses (#14) and then the route before the next dispatch (at most 120 s later).
+Note (demo build only): there the dispatcher keeps 5 buses on every route, so a route in service always answers
+`409`; delete its buses and then the route before the next dispatch (at most 120 s later). This repo has no dispatcher.
 
 ---
 
@@ -431,13 +459,14 @@ Returns `404` if the route does not exist.
 `DELETE /api/buses/{bus_id}`
 
 Returns `204 No Content` with an empty body. Returns `404` if the bus does not exist.
-The dispatcher replaces it at its next round (fixed fleet).
+This repo has no dispatcher, so the bus is not replaced (in the demo build the dispatcher replaces it at its next round).
 
 ### 15. Change the traffic on a segment (traffic jam)
 
 `PATCH /api/segments/{segment_id}`
 
-Request body, only the fields that change:
+Request body, only the fields that change: the traffic, closing the segment (`"is_closed": true`, the street is closed
+for a while) or opening it again (`false`), or both:
 ```json
 {
   "traffic_multiplier": 2.5
@@ -451,16 +480,49 @@ Returns `200 OK` with the updated segment:
   "to_stop_id": 5,
   "base_time_seconds": 60,
   "traffic_multiplier": 2.5,
-  "current_traversal_seconds": 150
+  "current_traversal_seconds": 150,
+  "is_closed": false
 }
 ```
-Returns `404` if the segment does not exist, `422` if `traffic_multiplier` is outside 0.1-20.0.
-The database and the in-memory graph change at once. A bus already on the segment keeps the time it started with.
-(In this repo only the database changes until the clock loop runs in the server, see **Status** at the top.)
+- Returns `404` if the segment does not exist, `422` if `traffic_multiplier` is outside 0.1-20.0, the body is empty,
+  or it has an unknown field (so a typo is not silently ignored).
+- A closed segment stays in the database. Its stops stay open; the buses take the fastest other road between them.
+- Returns `409` (nothing changes) if closing it would leave a line with no road between two of its stops, e.g.
+  `{"detail": "Not saved, because line 1 would have no road from CDG Valentina (3) to Asen Hristoforov St (4)"}`.
+- The database and the in-memory graph change at once. A bus already on the segment keeps the time it started with.
 
 > **Why:** the path was `/api/segments/{segment_id}/traffic`. The guidelines say PATCH is sent to the URI of the
 > resource itself, and the body lists only the fields to change (a "merge patch"). `traffic` is a field of the segment,
 > not a separate resource. The response is the same shape as the segment in #3 and #9, so the client reads one format.
+
+### 18. Close a stop or open it again
+
+`PATCH /api/stops/{stop_id}`
+
+Request body:
+```json
+{
+  "is_closed": true
+}
+```
+Returns `200 OK` with the stop: `{ "id": 2, "name": "Yuzhen Polah", "is_closed": true }`.
+
+- A closed stop is **remembered**: it stays in the database and in its routes' stop lists (#5 shows it with
+  `"is_closed": true`).
+- The buses neither stop at it nor drive through it: every segment into or out of it counts as closed too (the
+  segments themselves don't change). Each bus takes the fastest other road from the stop before it to the stop after it.
+- `{"is_closed": false}` opens it again: the buses stop there again and take the fastest road to it.
+- The check runs both ways. Closing or opening is `409` (nothing changes) if:
+  - a line would be left with no road between two of its open stops, also a line that only drives through this stop,
+    e.g. `{"detail": "Not saved, because line 1 would have no road from kv. Yuzhen (1) to CDG Valentina (3)"}`;
+    opening a stop whose roads were deleted meanwhile is refused the same way;
+  - it is an end stop of a line (the bus turns there);
+  - a bus stands at it or drives to it: `{"detail": "Not saved, because bus 1 stands at or drives to Yuzhen Polah (2)"}`.
+    Try again when the bus has left.
+- Returns `404` if the stop does not exist, `422` if the body is not `{"is_closed": true|false}`.
+
+> **Why PATCH and not DELETE:** the stop is not gone, one of its fields changes, and PATCH sends only the fields that
+> change (the same as #15). So closing can be undone, and nothing about the stop is lost.
 
 ---
 
@@ -476,7 +538,10 @@ The database and the in-memory graph change at once. A bus already on the segmen
 | Shift | 10 single trips (5 there + 5 back), then the bus leaves the road |
 | Path between two route stops | Dijkstra on `current_traversal_seconds`; on a tie the path with fewer segments wins |
 | Detour | the chosen path between two route stops is not the direct segment |
-| No path at all | the bus waits at its stop and tries again every second |
+| No path at all | demo build: the bus waits at its stop and tries again every second. This repo: a change that would leave a line with no path is refused (`409`), so it can't happen |
+| Closed stop (this repo) | stays on its routes; buses neither stop at it nor drive through it (its segments count as closed) |
+| Closed segment (this repo) | stays in the database; no bus drives on it; a bus already on it finishes it |
+| Checks before a change (this repo) | every line keeps both end stops and a road between each two of its open stops, and no bus stands at or drives to a stop that would close; one change at a time |
 | Dispatcher | 5 buses per route; 1 bus per route at startup, then 1 more every 120 s until there are 5 |
 
 ## Error responses
@@ -511,6 +576,7 @@ The fixed fleet (5 per route) and the headway dispatcher that this needs are bui
 ## Open questions for the mentor
 
 1. `active_lines` mixes a name and a note in one string (`"16 (detouring)"`). Would a list of objects like `{ "line_name": "16", "is_detouring": true }` be cleaner?
-2. Should deleting a stop that is still in use be refused (`409`), or should it also delete the segments and route entries that use it?
+2. ~~Should deleting a stop that is still in use be refused (`409`), or should it also delete the segments and route entries that use it?~~
+   Decided Dec 21: refused (`409`). To take a stop out of service, close it (#18): it is remembered and can be opened again.
 3. ~~Is one shared admin login enough for Basic Auth, or should there be user accounts?~~ Answered Dec 14: user
    accounts in a `users` table, with the roles `viewer` (may read) and `operator` (may also change data).

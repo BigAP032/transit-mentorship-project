@@ -33,6 +33,9 @@ Then open http://127.0.0.1:8000/api/hello (or http://127.0.0.1:8000/docs).
 The simulation starts with the server, with no buses. Put a bus on the road with `POST /api/buses`
 (an operator login, body `{"route_id": 1}`), then watch `GET /api/stops/4` count down.
 To run it faster, e.g. for a demo, set `SIMULATION_SPEED=10` in `.env` and restart the server.
+An operator can also change the network while it runs: add and delete stops, segments and routes, and close a
+stop or segment (`PATCH` with `{"is_closed": true}`) so the buses drive around it. Every change is checked first
+(see `docs/API.md`); the Bruno folder `Plovdiv Transit/NETWORK CHANGES` walks through it in order.
 Stop PostgreSQL with `docker compose down` (the data is kept).
 
 ## Run the tests

@@ -1,0 +1,22 @@
+info:
+  name: 11 CLOSE SEGMENT 3 - NO OTHER ROAD 409
+  type: http
+  seq: 11
+
+http:
+  method: PATCH
+  url: http://127.0.0.1:8000/api/segments/3
+  body:
+    type: json
+    data: '{ "is_closed": true }'
+  auth:
+    type: basic
+    username: "{{?Username}}"
+    password: "{{?Password}}"
+
+settings:
+  encodeUrl: true
+  timeout: 0
+  followRedirects: true
+  maxRedirects: 5
+  forwardAuthorizationHeader: false

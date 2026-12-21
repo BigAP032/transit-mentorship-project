@@ -64,22 +64,22 @@ without a server or a database.
 | `app/db/database.py` | the connection | makes the one `engine` (the connection to PostgreSQL) and `Base` (the parent class of every table) | `load_env.py` | every model, `main`, `security`, routers, scripts, tests |
 | `app/db/seed.py` | sample data | `add_sample_data()`: 2 lines, each with its stops there and back (37 stops: 20 + 17 "(opposite)" twins), 39 one-way segments, only if the database is empty | `models` | `main` |
 | `app/models/__init__.py` | the list of tables | imports every table class, so `create_all()` sees them all | every model file | everything that says `from app.models import ...` |
-| `app/models/stop.py` | table `stops` | a bus stop (a node of the graph) | `db/database` | `models/__init__` |
-| `app/models/segment.py` | table `segments` | a one-way road between two stops (an edge), with its traffic | `db/database` | `models/__init__` |
+| `app/models/stop.py` | table `stops` | a bus stop (a node of the graph); `is_closed` | `db/database` | `models/__init__` |
+| `app/models/segment.py` | table `segments` | a one-way road between two stops (an edge), with its traffic; `is_closed` | `db/database` | `models/__init__` |
 | `app/models/route.py` | table `routes` | a bus line, e.g. "16" | `db/database` | `models/__init__` |
 | `app/models/route_stop.py` | table `route_stops` | which stops a line has in each direction (1 there, -1 back), in which order | `db/database` | `models/__init__` |
 | `app/models/user.py` | table `users` | a login: username, salt, password hash, role | `db/database` | `models/__init__` |
 | `app/models/message.py` | table `messages` | the "Hello, World!" row from the first week | `db/database` | `models/__init__` |
 | `app/core/config.py` | settings | reads `SIMULATION_SPEED` from `.env` | `load_env.py` | `services/clock`, tests |
 | `app/core/security.py` | login and roles | hashes passwords, adds users, `require_login` (401), `require_operator` (403) | `db/database`, `models` | `main`, `routers/segments`, `routers/buses`, `create_user.py`, tests |
-| `app/schemas/transit.py` | request bodies | `TrafficUpdate` and `NewBus`: Pydantic checks the JSON and answers 422 if it is wrong | (none) | `routers/segments`, `routers/buses` |
+| `app/schemas/transit.py` | request bodies | `SegmentChange`, `StopChange`, `NewStop`, `NewSegment`, `NewRoute`, `NewBus`: Pydantic checks the JSON and answers 422 if it is wrong | (none) | `routers/*` |
 | `app/services/routing.py` | the graph | `segment_seconds`, `build_graph`, `shortest_path` (Dijkstra) | (none) | `services/simulation`, `routers/segments`, tests |
-| `app/services/simulation.py` | the rules | `Network`, `Bus`, `load_network`, `new_bus`, `step`, `move_bus`, `arrival_times`, `eta_and_delay` | `models`, `services/routing` | `services/clock`, `routers/stops`, `run_simulation.py`, tests |
-| `app/services/clock.py` | the running simulation | the lock, the shared state, `start_simulation`, `reload_network`, `add_bus`, `snapshot`, `tick`, `run_clock` | `core/config`, `services/simulation` | `main`, `routers/stops`, `routers/segments`, `routers/buses`, tests |
-| `app/routers/stops.py` | `/api/stops` | list the stops; one stop with its live arrivals board (the next bus of each line, with `towards`) | `db/database`, `models`, `services/clock`, `services/simulation` | `main` |
-| `app/routers/segments.py` | `/api/segments` | list/get segments; `PATCH` the traffic (operator) and reload the running network | `db/database`, `models`, `core/security`, `schemas`, `services/clock`, `services/routing` | `main` |
-| `app/routers/routes.py` | `/api/routes` | list the lines; one line with the stops of each direction in order | `db/database`, `models` | `main` |
-| `app/routers/buses.py` | `/api/buses` | `POST` a bus (operator), `GET` one bus | `core/security`, `schemas`, `services/clock` | `main` |
+| `app/services/simulation.py` | the rules | `Network`, `Bus`, `load_network`, `build_network` (leaves closed things out), `find_cut_off_line` (the check before a change), `move_to_network`, `new_bus`, `step`, `move_bus`, `arrival_times`, `eta_and_delay` | `models`, `services/routing` | `services/clock`, `routers/stops`, `run_simulation.py`, tests |
+| `app/services/clock.py` | the running simulation | the lock, `change_lock`, the shared state, `start_simulation`, `reload_network`, `use_network`, `save_change` (check, swap, save), `add_bus`, `remove_bus`, `snapshot`, `tick`, `run_clock` | `core/config`, `services/simulation` | `main`, `routers/*`, tests |
+| `app/routers/stops.py` | `/api/stops` | list the stops; one stop with its live arrivals board (the next bus of each line, with `towards`); `POST`, `PATCH` (close/open) and `DELETE` a stop (operator) | `db/database`, `models`, `core/security`, `schemas`, `services/clock`, `services/simulation` | `main` |
+| `app/routers/segments.py` | `/api/segments` | list/get segments; `POST`, `PATCH` (traffic, close/open) and `DELETE` a segment (operator) | `db/database`, `models`, `core/security`, `schemas`, `services/clock`, `services/routing` | `main` |
+| `app/routers/routes.py` | `/api/routes` | list the lines; one line with the stops of each direction in order; `POST` and `DELETE` a line (operator) | `db/database`, `models`, `core/security`, `schemas`, `services/clock` | `main` |
+| `app/routers/buses.py` | `/api/buses` | `POST` a bus (operator), list the buses, `GET` one bus, `DELETE` a bus (operator) | `core/security`, `schemas`, `services/clock` | `main` |
 | `app/__init__.py` and the other `__init__.py` files | package markers | let Python import `app.something`; each holds one comment | (none) | Python itself |
 
 ### Scripts in the project folder
@@ -96,9 +96,9 @@ without a server or a database.
 | File | What it tests | Needs PostgreSQL? |
 |---|---|---|
 | `tests/test_routing.py` | Dijkstra on a tiny graph worked out by hand | no |
-| `tests/test_simulation.py` | moving buses, ETA and delay on a tiny network made by hand | no |
+| `tests/test_simulation.py` | moving buses, ETA and delay on a tiny network made by hand; closing stops and segments, the cut-off check | no |
 | `tests/test_sample_data.py` | lines 1 and 16 as stored in the database: counts, travel times, ETAs | yes |
-| `tests/test_api.py` | every endpoint through `TestClient`: logins, roles, the clock, the arrivals board | yes |
+| `tests/test_api.py` | every endpoint through `TestClient`: logins, roles, the clock, the arrivals board, building and closing the network (each test deletes what it added) | yes |
 
 ### Other files (no Python)
 
@@ -164,11 +164,22 @@ without a server or a database.
 
 1. `require_login` runs (401 if the login is wrong), then `require_operator` (403 if the user is a
    viewer). FastAPI runs `require_login` only once for both.
-2. Pydantic checks the body against `TrafficUpdate` (`schemas/transit.py`): a number from 0.1 to 20.0,
-   else 422.
-3. `update_traffic` (`routers/segments.py`) loads segment 3 (404 if missing), sets the new value and
-   `commit()`s it to PostgreSQL.
-4. `clock.reload_network(session)` reads the network again outside the lock, then takes the lock only
-   to swap it in. From the next tick on, buses starting that leg use the new time; a bus already on
-   it keeps its time.
+2. Pydantic checks the body against `SegmentChange` (`schemas/transit.py`): a number from 0.1 to 20.0
+   and/or `is_closed`, nothing else, else 422.
+3. `update_segment` (`routers/segments.py`) loads segment 3 (404 if missing) and sets the new value.
+4. `clock.save_change(session)` (one change at a time, `change_lock`): `flush()` sends the change to
+   PostgreSQL without saving it, `load_network()` reads the network as it would be, and
+   `find_cut_off_line()` checks every line. Then `use_network()` takes the clock's lock, checks that no
+   bus is in the way, moves every bus to its stop in the new lists and swaps the network in. Only then
+   is the change `commit()`ted. If a check fails: `rollback()`, nothing changes, 409.
+   From the next tick on, buses starting that leg use the new time; a bus already on it keeps its time.
 5. The answer is the segment as JSON, with `current_traversal_seconds` from `segment_seconds()`.
+
+### 5. Closing a stop: `PATCH /api/stops/2` with `{"is_closed": true}`
+
+1. The same logins and `save_change()` as journey 4; `StopChange` allows only `is_closed`.
+2. `build_network()` leaves stop 2 out of every route's stop list and leaves out every segment into or
+   out of it, so Dijkstra finds the fastest other road from stop 1 to stop 3.
+3. 409 if there is none, if stop 2 is an end stop, or if a bus stands at or drives to stop 2.
+4. In the database only `stops.is_closed` changes: the route stops and the segments stay, so
+   `{"is_closed": false}` brings everything back.

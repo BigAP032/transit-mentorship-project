@@ -26,10 +26,10 @@ D:\Mentorship\
 │   │   └── user.py             users: logins, with hashed passwords and a role
 │   ├── routers/                The endpoints (URLs), one file per resource
 │   │   ├── __init__.py
-│   │   ├── buses.py            /api/buses: put a bus on the road, look at one bus
-│   │   ├── routes.py           /api/routes: bus lines and their stops in order
-│   │   ├── segments.py         /api/segments: roads between stops, traffic changes
-│   │   └── stops.py            /api/stops: stops and their arrivals board
+│   │   ├── buses.py            /api/buses: put a bus on the road, list them, look at one, take one off
+│   │   ├── routes.py           /api/routes: bus lines and their stops in order; add and delete a line
+│   │   ├── segments.py         /api/segments: roads between stops; add, close/open, traffic, delete
+│   │   └── stops.py            /api/stops: stops and their arrivals board; add, close/open, delete
 │   ├── schemas/                The shape of the JSON going in and out
 │   │   ├── __init__.py
 │   │   └── transit.py          Request and response models for every resource
@@ -117,21 +117,21 @@ database, `.env.example` lists the settings, and `check_secrets.py`, `create_use
 
 ## Current state
 
-Week of Dec 16 (see `docs/PLAN.md`): these files are filled.
+Week of Dec 23 (see `docs/PLAN.md`): these files are filled.
 - `app/db/database.py`: the connection
 - `app/models/`: the 4 transit tables, the `users` table and the hello world's `messages`, one file each
 - `app/core/security.py`: password hashing, `require_login` (every endpoint) and `require_operator`
 - `create_user.py`: adds a login to the `users` table
 - `app/db/seed.py`: the sample data for lines 1 and 16
 - `app/core/config.py`: the simulation speed from `.env`
-- `app/routers/stops.py`: `GET /api/stops`, `GET /api/stops/{stop_id}` (the arrivals board)
-- `app/routers/buses.py`: `POST /api/buses`, `GET /api/buses/{bus_id}`
-- `app/routers/segments.py`: `GET /api/segments`, `GET` and `PATCH /api/segments/{segment_id}`
-- `app/routers/routes.py`: `GET /api/routes`, `GET /api/routes/{route_id}`
+- `app/routers/stops.py`: `GET` and `POST /api/stops`, `GET`, `PATCH` (close/open) and `DELETE /api/stops/{stop_id}`
+- `app/routers/buses.py`: `GET` and `POST /api/buses`, `GET` and `DELETE /api/buses/{bus_id}`
+- `app/routers/segments.py`: `GET` and `POST /api/segments`, `GET`, `PATCH` (traffic, close/open) and `DELETE /api/segments/{segment_id}`
+- `app/routers/routes.py`: `GET` and `POST /api/routes`, `GET` and `DELETE /api/routes/{route_id}`
 - `app/schemas/transit.py`: the bodies of the PATCH and POST requests
 - `app/services/routing.py`: the graph and Dijkstra
 - `app/services/simulation.py`: the moving buses, ETA and delay
-- `app/services/clock.py`: the running simulation (started by the lifespan in `main.py`)
+- `app/services/clock.py`: the running simulation (started by the lifespan in `main.py`) and `save_change()`, which checks every change to the network before it is saved
 - `run_simulation.py`: the demo script
 
 `app/main.py` creates the tables, adds the sample data, starts and stops the simulation clock
