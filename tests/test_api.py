@@ -16,7 +16,7 @@ from app.core import config, security
 from app.core.security import add_user, check_password, hash_password
 from app.db.database import engine
 from app.main import app
-from app.models import User
+from app.models import Route, RouteStop, Segment, Stop, User
 from app.services import clock
 
 # TestClient calls the API directly, without starting a real server.
@@ -69,7 +69,7 @@ def test_list_segments():
     assert len(segments) == 39
     assert segments[0] == {  # kv. Yuzhen -> Yuzhen Polah
         "id": 1, "from_stop_id": 1, "to_stop_id": 2, "base_time_seconds": 60,
-        "traffic_multiplier": 1.0, "current_traversal_seconds": 60,
+        "traffic_multiplier": 1.0, "current_traversal_seconds": 60, "is_closed": False,
     }
 
 
@@ -431,3 +431,91 @@ def test_delete_a_bus(monkeypatch):
         # The board no longer shows the deleted bus.
         arrivals = live.get(f"/api/stops/{ASEN_HRISTOFOROV}", auth=VIEWER).json()["arrivals"]
         assert [arrival["bus_id"] for arrival in arrivals] == [2]
+
+
+# ---- Building the network. Each test deletes what it added (in a finally block, so also when it
+# fails), so the sample data is the same for every test.
+
+def delete_rows(route_ids=(), segment_ids=(), stop_ids=()):
+    """Deletes rows a test added, straight in the database, and gives the clock the network again.
+    Route stops and segments go first, because they point to routes and stops."""
+    with Session(engine) as session:
+        session.execute(delete(RouteStop).where(RouteStop.route_id.in_(route_ids)))
+        session.execute(delete(Route).where(Route.id.in_(route_ids)))
+        session.execute(delete(Segment).where(Segment.id.in_(segment_ids)))
+        session.execute(delete(Stop).where(Stop.id.in_(stop_ids)))
+        session.commit()
+        clock.reload_network(session)
+
+
+def test_add_a_stop(monkeypatch):
+    """POST /api/stops: 201, a Location header, the name without the outer spaces; the stop is in
+    the list and has a (still empty) board at once."""
+    monkeypatch.setattr(clock, "SIMULATION_SPEED", FROZEN)
+    added = []
+    with TestClient(app) as live:
+        try:
+            response = live.post("/api/stops", json={"name": "  Plovdiv Airport  "}, auth=OPERATOR)
+            assert response.status_code == 201
+            stop = response.json()
+            added.append(stop["id"])
+            assert stop == {"id": stop["id"], "name": "Plovdiv Airport", "is_closed": False}
+            assert stop["id"] > 37  # after the sample stops
+            assert response.headers["Location"] == f"/api/stops/{stop['id']}"
+            assert stop in live.get("/api/stops", auth=VIEWER).json()
+            board = live.get(f"/api/stops/{stop['id']}", auth=VIEWER).json()
+            assert (board["stop_name"], board["active_lines"], board["arrivals"]) == ("Plovdiv Airport", [], [])
+        finally:
+            delete_rows(stop_ids=added)
+
+
+def test_add_a_stop_refuses_bad_input():
+    """A name that is empty, only spaces, longer than 100 or not text is 422; no login 401, a viewer 403.
+    Nothing is added."""
+    for name in ["", "   ", "x" * 101, 5]:
+        assert client.post("/api/stops", json={"name": name}, auth=OPERATOR).status_code == 422
+    assert client.post("/api/stops", json={}, auth=OPERATOR).status_code == 422
+    assert client.post("/api/stops", json={"name": "A"}).status_code == 401
+    assert client.post("/api/stops", json={"name": "A"}, auth=VIEWER).status_code == 403
+    assert len(client.get("/api/stops", auth=VIEWER).json()) == 37  # still the sample stops
+
+
+def test_add_a_segment(monkeypatch):
+    """POST /api/segments: 201, a Location header that works; traffic_multiplier is 1.0 if left out."""
+    monkeypatch.setattr(clock, "SIMULATION_SPEED", FROZEN)
+    stops, segments = [], []
+    with TestClient(app) as live:
+        try:
+            stops.append(live.post("/api/stops", json={"name": "Test stop"}, auth=OPERATOR).json()["id"])
+            body = {"from_stop_id": ASEN_HRISTOFOROV, "to_stop_id": stops[0], "base_time_seconds": 45}
+            response = live.post("/api/segments", json=body, auth=OPERATOR)
+            assert response.status_code == 201
+            segment = response.json()
+            segments.append(segment["id"])
+            assert segment == {
+                "id": segment["id"], "from_stop_id": 4, "to_stop_id": stops[0], "base_time_seconds": 45,
+                "traffic_multiplier": 1.0, "current_traversal_seconds": 45, "is_closed": False,
+            }
+            assert response.headers["Location"] == f"/api/segments/{segment['id']}"
+            assert live.get(response.headers["Location"], auth=VIEWER).json() == segment
+        finally:
+            delete_rows(segment_ids=segments, stop_ids=stops)
+
+
+def test_add_a_segment_refuses_bad_input():
+    """An unknown stop is 404; a self-loop, a time of 0, traffic outside 0.1-20 or an unknown field
+    is 422; a viewer 403. Nothing is added."""
+    good = {"from_stop_id": 1, "to_stop_id": 2, "base_time_seconds": 60}
+    not_found = client.post("/api/segments", json={**good, "to_stop_id": 9999}, auth=OPERATOR)
+    assert not_found.status_code == 404
+    assert not_found.json() == {"detail": "Stop 9999 not found"}
+    for wrong in [
+        {"to_stop_id": 1},  # self-loop
+        {"base_time_seconds": 0},
+        {"traffic_multiplier": 0},
+        {"traffic_multiplier": 25},
+        {"colour": "red"},  # unknown field
+    ]:
+        assert client.post("/api/segments", json={**good, **wrong}, auth=OPERATOR).status_code == 422
+    assert client.post("/api/segments", json=good, auth=VIEWER).status_code == 403
+    assert len(client.get("/api/segments", auth=VIEWER).json()) == 39  # still the sample segments

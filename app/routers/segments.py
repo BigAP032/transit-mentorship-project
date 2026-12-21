@@ -1,13 +1,13 @@
 """The /api/segments endpoints: the one-way roads between stops, and their traffic."""
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Response
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.core.security import require_operator
 from app.db.database import engine
-from app.models import Segment
-from app.schemas.transit import TrafficUpdate
+from app.models import Segment, Stop
+from app.schemas.transit import NewSegment, TrafficUpdate
 from app.services import clock
 from app.services.routing import segment_seconds
 
@@ -23,6 +23,7 @@ def segment_to_dict(segment):
         "base_time_seconds": segment.base_time_seconds,
         "traffic_multiplier": segment.traffic_multiplier,
         "current_traversal_seconds": segment_seconds(segment),
+        "is_closed": segment.is_closed,
     }
 
 
@@ -41,6 +42,27 @@ def get_segment(segment_id: int):
         segment = session.get(Segment, segment_id)
         if segment is None:
             raise HTTPException(status_code=404, detail=f"Segment {segment_id} not found")
+        return segment_to_dict(segment)
+
+
+# POST /api/segments: add a one-way road between two stops. Only an operator may do this.
+# 201 with a Location header, or 404 if a stop doesn't exist. The buses can use it at once.
+@router.post("/api/segments", status_code=201, dependencies=[Depends(require_operator)])
+def add_segment(new: NewSegment, response: Response):
+    with Session(engine) as session:
+        for stop_id in (new.from_stop_id, new.to_stop_id):
+            if session.get(Stop, stop_id) is None:
+                raise HTTPException(status_code=404, detail=f"Stop {stop_id} not found")
+        segment = Segment(
+            from_stop_id=new.from_stop_id, to_stop_id=new.to_stop_id,
+            base_time_seconds=new.base_time_seconds, traffic_multiplier=new.traffic_multiplier,
+            is_closed=False,
+        )
+        session.add(segment)
+        problem = clock.save_change(session)
+        if problem is not None:
+            raise HTTPException(status_code=409, detail=f"Not saved, because {problem}")
+        response.headers["Location"] = f"/api/segments/{segment.id}"
         return segment_to_dict(segment)
 
 

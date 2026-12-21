@@ -1,23 +1,45 @@
 """The /api/stops endpoints: the stops, and the live arrivals board of one stop."""
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Response
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from app.core.security import require_operator
 from app.db.database import engine
 from app.models import Stop
+from app.schemas.transit import NewStop
 from app.services import clock
 from app.services.simulation import eta_and_delay
 
 router = APIRouter()
 
 
-# GET /api/stops: list all stops, in id order.
+# A stop in the shape the API sends back (see docs/API.md).
+def stop_to_dict(stop):
+    return {"id": stop.id, "name": stop.name, "is_closed": stop.is_closed}
+
+
+# GET /api/stops: list all stops, in id order (closed ones too, with is_closed: true).
 @router.get("/api/stops")
 def list_stops():
     with Session(engine) as session:
         stops = session.scalars(select(Stop).order_by(Stop.id))
-        return [{"id": stop.id, "name": stop.name} for stop in stops]
+        return [stop_to_dict(stop) for stop in stops]
+
+
+# POST /api/stops: add a stop. Only an operator may do this. 201 with a Location header.
+# A new stop is on no route and has no roads yet, so it can't cut a line off; save_change() still
+# runs, so the running simulation knows the stop (a route or segment can use it straight away).
+@router.post("/api/stops", status_code=201, dependencies=[Depends(require_operator)])
+def add_stop(new: NewStop, response: Response):
+    with Session(engine) as session:
+        stop = Stop(name=new.name, is_closed=False)
+        session.add(stop)
+        problem = clock.save_change(session)
+        if problem is not None:
+            raise HTTPException(status_code=409, detail=f"Not saved, because {problem}")
+        response.headers["Location"] = f"/api/stops/{stop.id}"
+        return stop_to_dict(stop)
 
 
 # Sort key for line names: "2" before "16", like numbers (a name that isn't a number goes last).
