@@ -1,12 +1,12 @@
 """The /api/stops endpoints: the stops, and the live arrivals board of one stop."""
 
 from fastapi import APIRouter, Depends, HTTPException, Response
-from sqlalchemy import select
+from sqlalchemy import or_, select
 from sqlalchemy.orm import Session
 
 from app.core.security import require_operator
 from app.db.database import engine
-from app.models import Stop
+from app.models import RouteStop, Segment, Stop
 from app.schemas.transit import NewStop, StopChange
 from app.services import clock
 from app.services.simulation import eta_and_delay
@@ -118,3 +118,23 @@ def update_stop(stop_id: int, change: StopChange):
         if problem is not None:
             raise HTTPException(status_code=409, detail=f"Not saved, because {problem}")
         return stop_to_dict(stop)
+
+
+# DELETE /api/stops/{stop_id}: delete a stop for good, e.g. one added by mistake. Only an operator
+# may do this. 204 with no body, or 404. 409 if a segment or a route still uses it: to take a stop
+# out of service for a while, close it instead (PATCH), so it is remembered.
+@router.delete("/api/stops/{stop_id}", status_code=204, dependencies=[Depends(require_operator)])
+def delete_stop(stop_id: int):
+    with Session(engine) as session:
+        stop = session.get(Stop, stop_id)
+        if stop is None:
+            raise HTTPException(status_code=404, detail=f"Stop {stop_id} not found")
+        uses_it = or_(Segment.from_stop_id == stop_id, Segment.to_stop_id == stop_id)
+        if session.scalar(select(Segment.id).where(uses_it).limit(1)) is not None:
+            raise HTTPException(status_code=409, detail=f"Not deleted, because a segment still uses stop {stop_id}")
+        if session.scalar(select(RouteStop.route_id).where(RouteStop.stop_id == stop_id).limit(1)) is not None:
+            raise HTTPException(status_code=409, detail=f"Not deleted, because a route still stops at stop {stop_id}")
+        session.delete(stop)
+        problem = clock.save_change(session)
+        if problem is not None:
+            raise HTTPException(status_code=409, detail=f"Not deleted, because {problem}")

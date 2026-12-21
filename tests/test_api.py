@@ -681,3 +681,47 @@ def test_patch_segment_refuses_an_empty_or_unknown_body():
     """An empty body changes nothing and an unknown field is a typo: both 422."""
     for body in [{}, {"is_close": True}, {"is_closed": "maybe"}]:
         assert client.patch(f"/api/segments/{CDG_TO_ASEN}", json=body, auth=OPERATOR).status_code == 422
+
+
+
+# ---- Deleting stops and segments for good.
+
+def test_delete_a_segment_and_a_stop(monkeypatch):
+    """A stop with a segment is 409; delete the segment (204, then 404), then the stop (204, then 404).
+    The 409 for the stop leaves it as it was."""
+    monkeypatch.setattr(clock, "SIMULATION_SPEED", FROZEN)
+    stops, segments = [], []
+    with TestClient(app) as live:
+        try:
+            stops, segments = add_detour(live, 1, CDG_VALENTINA, 40)
+            in_use = live.delete(f"/api/stops/{stops[0]}", auth=OPERATOR)
+            assert in_use.status_code == 409
+            assert in_use.json() == {"detail": f"Not deleted, because a segment still uses stop {stops[0]}"}
+            for segment_id in segments:
+                response = live.delete(f"/api/segments/{segment_id}", auth=OPERATOR)
+                assert (response.status_code, response.content) == (204, b"")
+                assert live.get(f"/api/segments/{segment_id}", auth=VIEWER).status_code == 404
+            response = live.delete(f"/api/stops/{stops[0]}", auth=OPERATOR)
+            assert (response.status_code, response.content) == (204, b"")
+            assert live.get(f"/api/stops/{stops[0]}", auth=VIEWER).status_code == 404
+            assert len(live.get("/api/stops", auth=VIEWER).json()) == 37
+            assert live.delete(f"/api/stops/{stops[0]}", auth=OPERATOR).status_code == 404
+        finally:
+            delete_rows(segment_ids=segments, stop_ids=stops)
+
+
+def test_cant_delete_what_a_line_needs():
+    """A stop in use is 409; the only road between two stops of a line is 409; a viewer 403;
+    unknown ids 404. Nothing is deleted."""
+    in_use = client.delete("/api/stops/13", auth=OPERATOR)  # kv. Yuzhen (Last stop): on line 16, with segments
+    assert in_use.status_code == 409
+    assert in_use.json() == {"detail": "Not deleted, because a segment still uses stop 13"}
+    road = client.delete(f"/api/segments/{CDG_TO_ASEN}", auth=OPERATOR)
+    assert road.status_code == 409
+    assert road.json() == {"detail": "Not deleted, because line 1 would have no road from "
+                                     "CDG Valentina (3) to Asen Hristoforov St (4)"}
+    assert client.delete(f"/api/segments/{CDG_TO_ASEN}", auth=VIEWER).status_code == 403
+    assert client.delete("/api/segments/999", auth=OPERATOR).status_code == 404
+    assert client.delete("/api/stops/999", auth=OPERATOR).status_code == 404
+    assert len(client.get("/api/segments", auth=VIEWER).json()) == 39
+    assert len(client.get("/api/stops", auth=VIEWER).json()) == 37

@@ -86,3 +86,19 @@ def update_segment(segment_id: int, change: SegmentChange):
         if problem is not None:
             raise HTTPException(status_code=409, detail=f"Not saved, because {problem}")
         return segment_to_dict(segment)
+
+
+# DELETE /api/segments/{segment_id}: delete a segment for good, e.g. one added by mistake. Only an
+# operator may do this. 204 with no body, or 404. 409 if a line would have no road left between
+# two of its stops. To close a street for a while, close it instead (PATCH), so it is remembered.
+# A bus already driving on it finishes it.
+@router.delete("/api/segments/{segment_id}", status_code=204, dependencies=[Depends(require_operator)])
+def delete_segment(segment_id: int):
+    with Session(engine) as session:
+        segment = session.get(Segment, segment_id)
+        if segment is None:
+            raise HTTPException(status_code=404, detail=f"Segment {segment_id} not found")
+        session.delete(segment)
+        problem = clock.save_change(session)
+        if problem is not None:
+            raise HTTPException(status_code=409, detail=f"Not deleted, because {problem}")
