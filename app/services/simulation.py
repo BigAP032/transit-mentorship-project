@@ -80,13 +80,19 @@ def build_network(stops, segments, routes, route_stops):
     )
 
 
-# The check that runs before a change is saved: can every line still drive from each of its stops
-# to the next one? Returns None if it can, or a message naming the first line that is cut off.
+# The check that runs before a change is saved. Returns None if every line still works, or a
+# message naming the first line that would not:
+# 1. Both end stops must be open: the bus turns there (the last stop of one direction is the first
+#    stop of the other), so a line without one can't turn.
+# 2. Every line must still have a road from each of its open stops to the next one.
 def find_cut_off_line(network):
+    for route_id, line in network.line_names.items():
+        there = network.route_stops.get((route_id, 1), [])
+        back = network.route_stops.get((route_id, -1), [])
+        if not there or not back or there[-1] != back[0] or back[-1] != there[0]:
+            return f"line {line} would lose an end stop (the bus turns there, so it can't be closed)"
     for (route_id, direction), stops in network.route_stops.items():
         line = network.line_names[route_id]
-        if len(stops) < 2:
-            return f"line {line} would have fewer than 2 open stops in direction {direction}"
         for from_stop_id, to_stop_id in zip(stops, stops[1:]):
             if shortest_path(network.graph, from_stop_id, to_stop_id) is None:
                 return (

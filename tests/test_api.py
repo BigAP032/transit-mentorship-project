@@ -8,7 +8,7 @@ import time
 
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import delete, select
+from sqlalchemy import delete, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -221,14 +221,14 @@ def test_get_one_route():
     there, back = route["directions"]
     assert (there["direction"], there["towards"], len(there["stops"])) == (1, "Central Railway Station", 12)
     assert there["stops"][:3] == [  # the same as the example in docs/API.md
-        {"stop_order": 1, "stop_id": 13, "stop_name": "kv. Yuzhen (Last stop)"},
-        {"stop_order": 2, "stop_id": 1, "stop_name": "kv. Yuzhen"},
-        {"stop_order": 3, "stop_id": 2, "stop_name": "Yuzhen Polah"},
+        {"stop_order": 1, "stop_id": 13, "stop_name": "kv. Yuzhen (Last stop)", "is_closed": False},
+        {"stop_order": 2, "stop_id": 1, "stop_name": "kv. Yuzhen", "is_closed": False},
+        {"stop_order": 3, "stop_id": 2, "stop_name": "Yuzhen Polah", "is_closed": False},
     ]
     assert (back["direction"], back["towards"], len(back["stops"])) == (-1, "kv. Yuzhen (Last stop)", 12)
     assert back["stops"][:2] == [
-        {"stop_order": 1, "stop_id": 20, "stop_name": "Central Railway Station"},
-        {"stop_order": 2, "stop_id": 31, "stop_name": "Stomatologichen Fakultet (opposite)"},
+        {"stop_order": 1, "stop_id": 20, "stop_name": "Central Railway Station", "is_closed": False},
+        {"stop_order": 2, "stop_id": 31, "stop_name": "Stomatologichen Fakultet (opposite)", "is_closed": False},
     ]
     assert client.get("/api/routes/99", auth=VIEWER).status_code == 404
 
@@ -267,7 +267,8 @@ def test_simulation_starts_with_no_buses(monkeypatch):
         response = live.get(f"/api/stops/{ASEN_HRISTOFOROV}", auth=VIEWER)
         assert response.status_code == 200
         assert response.json() == {
-            "stop_id": 4, "stop_name": "Asen Hristoforov St", "active_lines": ["1", "16"], "arrivals": [],
+            "stop_id": 4, "stop_name": "Asen Hristoforov St", "is_closed": False, "active_lines": ["1", "16"],
+            "arrivals": [],
         }
         assert live.get("/api/stops/999", auth=VIEWER).status_code == 404
 
@@ -437,9 +438,12 @@ def test_delete_a_bus(monkeypatch):
 # fails), so the sample data is the same for every test.
 
 def delete_rows(route_ids=(), segment_ids=(), stop_ids=()):
-    """Deletes rows a test added, straight in the database, and gives the clock the network again.
+    """Opens every stop and segment again (nothing is closed in the sample data), deletes rows a test
+    added, straight in the database, and gives the clock the network again.
     Route stops and segments go first, because they point to routes and stops."""
     with Session(engine) as session:
+        session.execute(update(Stop).values(is_closed=False))
+        session.execute(update(Segment).values(is_closed=False))
         session.execute(delete(RouteStop).where(RouteStop.route_id.in_(route_ids)))
         session.execute(delete(Route).where(Route.id.in_(route_ids)))
         session.execute(delete(Segment).where(Segment.id.in_(segment_ids)))
@@ -519,3 +523,161 @@ def test_add_a_segment_refuses_bad_input():
         assert client.post("/api/segments", json={**good, **wrong}, auth=OPERATOR).status_code == 422
     assert client.post("/api/segments", json=good, auth=VIEWER).status_code == 403
     assert len(client.get("/api/segments", auth=VIEWER).json()) == 39  # still the sample segments
+
+
+# ---- Closing and opening stops and segments, on the sample data.
+YUZHEN_POLAH, CDG_VALENTINA, TRIMONTIUM = 2, 3, 12  # stop ids from app/db/seed.py
+CDG_TO_ASEN = 3  # segment 3: CDG Valentina (3) -> Asen Hristoforov St (4), 90 s
+
+
+def add_detour(live, from_stop_id, to_stop_id, seconds):
+    """Adds a stop "Detour" and the roads from_stop -> Detour -> to_stop (seconds each).
+    Returns (stop ids, segment ids) for delete_rows()."""
+    stop_id = live.post("/api/stops", json={"name": "Detour"}, auth=OPERATOR).json()["id"]
+    segment_ids = [
+        live.post("/api/segments", json={"from_stop_id": a, "to_stop_id": b, "base_time_seconds": seconds},
+                  auth=OPERATOR).json()["id"]
+        for a, b in [(from_stop_id, stop_id), (stop_id, to_stop_id)]
+    ]
+    return [stop_id], segment_ids
+
+
+def board_eta(live, stop_id):
+    """(eta_seconds, delay_seconds) of the first bus on the board of a stop."""
+    arrival = live.get(f"/api/stops/{stop_id}", auth=VIEWER).json()["arrivals"][0]
+    return arrival["eta_seconds"], arrival["delay_seconds"]
+
+
+def test_closing_a_stop_with_no_detour_is_refused(monkeypatch):
+    """Without another road from kv. Yuzhen (1) to CDG Valentina (3), closing Yuzhen Polah (2) is 409
+    and nothing changes."""
+    monkeypatch.setattr(clock, "SIMULATION_SPEED", FROZEN)
+    with TestClient(app) as live:
+        try:
+            response = live.patch(f"/api/stops/{YUZHEN_POLAH}", json={"is_closed": True}, auth=OPERATOR)
+            assert response.status_code == 409
+            assert response.json() == {"detail": "Not saved, because line 1 would have no road from "
+                                                 "kv. Yuzhen (1) to CDG Valentina (3)"}
+            assert live.get("/api/stops", auth=VIEWER).json()[1]["is_closed"] is False
+            assert live.get(f"/api/stops/{YUZHEN_POLAH}", auth=VIEWER).json()["is_closed"] is False
+        finally:
+            delete_rows()
+
+
+def test_close_a_stop_take_the_detour_and_open_it_again(monkeypatch):
+    """A line 1 bus reaches Asen Hristoforov St (4) in 255 s. With a detour 1 -> Detour -> 3 (40 s each)
+    and Yuzhen Polah (2) closed, it skips stop 2: 15 + 80 + 15 + 90 = 200 s. Stop 2 stays on the
+    route with is_closed: true and has an empty board. Opened again, the bus stops there again: 255 s."""
+    monkeypatch.setattr(clock, "SIMULATION_SPEED", FROZEN)
+    stops, segments = [], []
+    with TestClient(app) as live:
+        try:
+            live.post("/api/buses", json={"route_id": 1}, auth=OPERATOR)
+            assert board_eta(live, ASEN_HRISTOFOROV) == (255, 0)
+            stops, segments = add_detour(live, 1, CDG_VALENTINA, 40)
+            assert board_eta(live, ASEN_HRISTOFOROV) == (255, 0)  # a new road alone changes nothing
+
+            response = live.patch(f"/api/stops/{YUZHEN_POLAH}", json={"is_closed": True}, auth=OPERATOR)
+            assert response.status_code == 200
+            assert response.json() == {"id": 2, "name": "Yuzhen Polah", "is_closed": True}
+            assert board_eta(live, ASEN_HRISTOFOROV) == (200, 0)
+            closed_board = live.get(f"/api/stops/{YUZHEN_POLAH}", auth=VIEWER).json()
+            assert (closed_board["is_closed"], closed_board["active_lines"], closed_board["arrivals"]) == (True, [], [])
+            route_stops = live.get("/api/routes/1", auth=VIEWER).json()["directions"][0]["stops"]
+            assert route_stops[1] == {"stop_order": 2, "stop_id": 2, "stop_name": "Yuzhen Polah", "is_closed": True}
+
+            # The bus really drives the detour: after its 15 s wait it is on the way to stop 3, 80 s.
+            for _ in range(15):
+                clock.tick()
+            bus = live.get("/api/buses/1", auth=VIEWER).json()
+            assert (bus["status"], bus["from_stop_name"], bus["to_stop_name"], bus["seconds_left"]) == (
+                "MOVING", "kv. Yuzhen", "CDG Valentina", 80)
+
+            reopened = live.patch(f"/api/stops/{YUZHEN_POLAH}", json={"is_closed": False}, auth=OPERATOR)
+            assert reopened.json()["is_closed"] is False
+            # The bus already on the detour finishes it (80 s), then stops at 3 and 4 as normal.
+            assert board_eta(live, ASEN_HRISTOFOROV) == (80 + 15 + 90, 0)
+            bus = live.get("/api/buses/1", auth=VIEWER).json()
+            assert (bus["from_stop_name"], bus["to_stop_name"]) == ("kv. Yuzhen", "CDG Valentina")
+            # A new bus stops at Yuzhen Polah again: the same 255 s as before.
+            live.post("/api/buses", json={"route_id": 1}, auth=OPERATOR)
+            assert live.get(f"/api/stops/{YUZHEN_POLAH}", auth=VIEWER).json()["arrivals"][0]["eta_seconds"] == 75
+        finally:
+            delete_rows(segment_ids=segments, stop_ids=stops)
+
+
+def test_cant_close_a_stop_a_bus_drives_to(monkeypatch):
+    """A bus driving to Yuzhen Polah (2) is in the way: 409, nothing changes. Once the bus has left
+    stop 2 it can be closed."""
+    monkeypatch.setattr(clock, "SIMULATION_SPEED", FROZEN)
+    stops, segments = [], []
+    with TestClient(app) as live:
+        try:
+            stops, segments = add_detour(live, 1, CDG_VALENTINA, 40)
+            live.post("/api/buses", json={"route_id": 1}, auth=OPERATOR)
+            for _ in range(15):  # the 15 s wait at stop 1 is over: it drives to stop 2
+                clock.tick()
+            response = live.patch(f"/api/stops/{YUZHEN_POLAH}", json={"is_closed": True}, auth=OPERATOR)
+            assert response.status_code == 409
+            assert response.json() == {"detail": "Not saved, because bus 1 stands at or drives to Yuzhen Polah (2)"}
+            assert live.get(f"/api/stops/{YUZHEN_POLAH}", auth=VIEWER).json()["is_closed"] is False
+            for _ in range(60 + 15 + 1):  # it reaches stop 2, waits 15 s, and leaves
+                clock.tick()
+            assert live.patch(f"/api/stops/{YUZHEN_POLAH}", json={"is_closed": True}, auth=OPERATOR).status_code == 200
+        finally:
+            delete_rows(segment_ids=segments, stop_ids=stops)
+
+
+def test_cant_close_an_end_stop():
+    """Trimontium (12) is where line 1 turns: 409. An unknown stop is 404, a wrong body 422, a viewer 403."""
+    response = client.patch(f"/api/stops/{TRIMONTIUM}", json={"is_closed": True}, auth=OPERATOR)
+    assert response.status_code == 409
+    assert response.json() == {
+        "detail": "Not saved, because line 1 would lose an end stop (the bus turns there, so it can't be closed)"}
+    assert client.patch("/api/stops/999", json={"is_closed": True}, auth=OPERATOR).status_code == 404
+    for body in [{}, {"is_closed": "maybe"}, {"is_closed": True, "name": "x"}]:
+        assert client.patch(f"/api/stops/{YUZHEN_POLAH}", json=body, auth=OPERATOR).status_code == 422
+    assert client.patch(f"/api/stops/{YUZHEN_POLAH}", json={"is_closed": True}, auth=VIEWER).status_code == 403
+    assert client.patch(f"/api/stops/{YUZHEN_POLAH}", json={"is_closed": True}).status_code == 401
+    assert not any(stop["is_closed"] for stop in client.get("/api/stops", auth=VIEWER).json())
+
+
+def test_close_a_segment_and_open_it_again(monkeypatch):
+    """Closing segment 3 (CDG Valentina -> Asen Hristoforov St) with no other road is 409. With a
+    detour 3 -> Detour -> 4 (50 s each) it is 200: both stops stay open, and the bus reaches stop 4
+    in 255 - 90 + 100 = 265 s. Opened again: 255 s."""
+    monkeypatch.setattr(clock, "SIMULATION_SPEED", FROZEN)
+    stops, segments = [], []
+    with TestClient(app) as live:
+        try:
+            live.post("/api/buses", json={"route_id": 1}, auth=OPERATOR)
+            refused = live.patch(f"/api/segments/{CDG_TO_ASEN}", json={"is_closed": True}, auth=OPERATOR)
+            assert refused.status_code == 409
+            assert refused.json() == {"detail": "Not saved, because line 1 would have no road from "
+                                                "CDG Valentina (3) to Asen Hristoforov St (4)"}
+            assert live.get(f"/api/segments/{CDG_TO_ASEN}", auth=VIEWER).json()["is_closed"] is False
+
+            stops, segments = add_detour(live, CDG_VALENTINA, ASEN_HRISTOFOROV, 50)
+            closed = live.patch(f"/api/segments/{CDG_TO_ASEN}", json={"is_closed": True}, auth=OPERATOR)
+            assert closed.status_code == 200
+            assert closed.json()["is_closed"] is True
+            assert board_eta(live, ASEN_HRISTOFOROV) == (265, 0)
+            assert not live.get(f"/api/stops/{CDG_VALENTINA}", auth=VIEWER).json()["is_closed"]  # the stop stays open
+
+            # Open it again and add traffic in the same request: 90 s x 2 = 180 s, but the detour
+            # (100 s) is faster, so the bus takes the detour: 265 s, and 10 s late (base time is 90 s).
+            both = live.patch(f"/api/segments/{CDG_TO_ASEN}", json={"is_closed": False, "traffic_multiplier": 2.0},
+                              auth=OPERATOR)
+            assert (both.json()["is_closed"], both.json()["current_traversal_seconds"]) == (False, 180)
+            assert board_eta(live, ASEN_HRISTOFOROV) == (265, 10)
+            live.patch(f"/api/segments/{CDG_TO_ASEN}", json={"traffic_multiplier": 1.0}, auth=OPERATOR)
+            assert board_eta(live, ASEN_HRISTOFOROV) == (255, 0)  # the direct road again
+        finally:
+            client.patch(f"/api/segments/{CDG_TO_ASEN}", json={"traffic_multiplier": 1.0}, auth=OPERATOR)
+            delete_rows(segment_ids=segments, stop_ids=stops)
+
+
+def test_patch_segment_refuses_an_empty_or_unknown_body():
+    """An empty body changes nothing and an unknown field is a typo: both 422."""
+    for body in [{}, {"is_close": True}, {"is_closed": "maybe"}]:
+        assert client.patch(f"/api/segments/{CDG_TO_ASEN}", json=body, auth=OPERATOR).status_code == 422

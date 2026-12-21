@@ -36,16 +36,17 @@ def get_route(route_id: int):
             raise HTTPException(status_code=404, detail=f"Route {route_id} not found")
         # The join puts each stop of the route next to the stop's name.
         rows = session.execute(
-            select(RouteStop.direction, RouteStop.stop_order, Stop.id, Stop.name)
+            select(RouteStop.direction, RouteStop.stop_order, Stop.id, Stop.name, Stop.is_closed)
             .join(Stop, Stop.id == RouteStop.stop_id)
             .where(RouteStop.route_id == route_id)
             .order_by(RouteStop.direction.desc(), RouteStop.stop_order)  # 1 (there) before -1 (back)
         )
         # Put the stops of each direction in their own list.
         stops_by_direction = {}
-        for direction, stop_order, stop_id, stop_name in rows:
+        for direction, stop_order, stop_id, stop_name, is_closed in rows:
+            # A closed stop is still listed (it is remembered), with is_closed: true.
             stops_by_direction.setdefault(direction, []).append(
-                {"stop_order": stop_order, "stop_id": stop_id, "stop_name": stop_name}
+                {"stop_order": stop_order, "stop_id": stop_id, "stop_name": stop_name, "is_closed": is_closed}
             )
         return {
             "route_id": route.id,

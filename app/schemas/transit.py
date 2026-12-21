@@ -5,9 +5,28 @@ from typing import Annotated
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_validator
 
 
-# Body of PATCH /api/segments/{segment_id}: the new traffic on the segment (0.1 to 20.0).
-class TrafficUpdate(BaseModel):
-    traffic_multiplier: float = Field(ge=0.1, le=20.0)
+# Body of PATCH /api/segments/{segment_id}: only the fields that change. The new traffic on the
+# segment (0.1 to 20.0), closing it (true) or opening it again (false), or both.
+# extra="forbid" refuses an unknown field, so a typo like "is_close" is a 422, not a silent no-op.
+class SegmentChange(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    traffic_multiplier: float | None = Field(default=None, ge=0.1, le=20.0)
+    is_closed: bool | None = None
+
+    # An empty body would change nothing, so it is refused.
+    @model_validator(mode="after")
+    def at_least_one_field(self):
+        if self.traffic_multiplier is None and self.is_closed is None:
+            raise ValueError("send traffic_multiplier, is_closed or both")
+        return self
+
+
+# Body of PATCH /api/stops/{stop_id}: close the stop (true) or open it again (false).
+class StopChange(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    is_closed: bool
 
 
 # Body of POST /api/buses: the route the new bus drives.

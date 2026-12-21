@@ -7,7 +7,7 @@ from sqlalchemy.orm import Session
 from app.core.security import require_operator
 from app.db.database import engine
 from app.models import Stop
-from app.schemas.transit import NewStop
+from app.schemas.transit import NewStop, StopChange
 from app.services import clock
 from app.services.simulation import eta_and_delay
 
@@ -95,6 +95,26 @@ def get_stop(stop_id: int):
     return {
         "stop_id": stop_id,
         "stop_name": network.stop_names[stop_id],
+        "is_closed": stop_id in network.closed_stops,  # a closed stop has no lines and no arrivals
         "active_lines": sorted(lines, key=line_order),
         "arrivals": list(next_buses.values()),
     }
+
+
+# PATCH /api/stops/{stop_id}: close a stop or open it again. Only an operator may do this.
+# Closed: it stays in the database and on its routes, but buses neither stop at it nor drive
+# through it; they take the fastest other road to their next stop. Opened: they stop there again
+# and take the fastest road to it.
+# 409 (nothing changes) if a line would be cut off, it is an end stop, or a bus stands at it or
+# drives to it (try again when the bus has left). 404 if the stop doesn't exist.
+@router.patch("/api/stops/{stop_id}", dependencies=[Depends(require_operator)])
+def update_stop(stop_id: int, change: StopChange):
+    with Session(engine) as session:
+        stop = session.get(Stop, stop_id)
+        if stop is None:
+            raise HTTPException(status_code=404, detail=f"Stop {stop_id} not found")
+        stop.is_closed = change.is_closed
+        problem = clock.save_change(session)
+        if problem is not None:
+            raise HTTPException(status_code=409, detail=f"Not saved, because {problem}")
+        return stop_to_dict(stop)

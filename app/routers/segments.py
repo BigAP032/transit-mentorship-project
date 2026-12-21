@@ -7,7 +7,7 @@ from sqlalchemy.orm import Session
 from app.core.security import require_operator
 from app.db.database import engine
 from app.models import Segment, Stop
-from app.schemas.transit import NewSegment, TrafficUpdate
+from app.schemas.transit import NewSegment, SegmentChange
 from app.services import clock
 from app.services.routing import segment_seconds
 
@@ -66,17 +66,23 @@ def add_segment(new: NewSegment, response: Response):
         return segment_to_dict(segment)
 
 
-# PATCH /api/segments/{segment_id}: change the traffic on a segment, e.g. a traffic jam.
+# PATCH /api/segments/{segment_id}: change the traffic on a segment (e.g. a traffic jam), close
+# it (the street is closed: buses take another road) or open it again.
 # Only an operator may do this: no or a wrong login is 401, a viewer's login is 403.
+# 409 if closing it would leave a line with no road between two of its stops; nothing changes then.
 @router.patch("/api/segments/{segment_id}", dependencies=[Depends(require_operator)])
-def update_traffic(segment_id: int, change: TrafficUpdate):
+def update_segment(segment_id: int, change: SegmentChange):
     with Session(engine) as session:
         segment = session.get(Segment, segment_id)
         if segment is None:
             raise HTTPException(status_code=404, detail=f"Segment {segment_id} not found")
-        segment.traffic_multiplier = change.traffic_multiplier
-        session.commit()
-        # The running buses use the new time from their next leg on (a bus already on
-        # this segment keeps its time).
-        clock.reload_network(session)
+        if change.traffic_multiplier is not None:
+            segment.traffic_multiplier = change.traffic_multiplier
+        if change.is_closed is not None:
+            segment.is_closed = change.is_closed
+        # The running buses use the change from their next leg on (a bus already on
+        # this segment keeps its time and finishes it).
+        problem = clock.save_change(session)
+        if problem is not None:
+            raise HTTPException(status_code=409, detail=f"Not saved, because {problem}")
         return segment_to_dict(segment)
