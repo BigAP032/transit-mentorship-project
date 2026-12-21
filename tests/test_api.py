@@ -437,15 +437,20 @@ def test_delete_a_bus(monkeypatch):
 # ---- Building the network. Each test deletes what it added (in a finally block, so also when it
 # fails), so the sample data is the same for every test.
 
-def delete_rows(route_ids=(), segment_ids=(), stop_ids=()):
+TEST_LINE = "99"  # the line name the tests use for the routes they add
+
+
+def delete_rows(segment_ids=(), stop_ids=()):
     """Opens every stop and segment again (nothing is closed in the sample data), deletes rows a test
-    added, straight in the database, and gives the clock the network again.
+    added, straight in the database, and gives the clock the network again. Every route named
+    TEST_LINE goes too, so a route added by mistake can't stay behind.
     Route stops and segments go first, because they point to routes and stops."""
     with Session(engine) as session:
         session.execute(update(Stop).values(is_closed=False))
         session.execute(update(Segment).values(is_closed=False))
-        session.execute(delete(RouteStop).where(RouteStop.route_id.in_(route_ids)))
-        session.execute(delete(Route).where(Route.id.in_(route_ids)))
+        test_routes = select(Route.id).where(Route.line_name == TEST_LINE)
+        session.execute(delete(RouteStop).where(RouteStop.route_id.in_(test_routes)))
+        session.execute(delete(Route).where(Route.line_name == TEST_LINE))
         session.execute(delete(Segment).where(Segment.id.in_(segment_ids)))
         session.execute(delete(Stop).where(Stop.id.in_(stop_ids)))
         session.commit()
@@ -725,3 +730,140 @@ def test_cant_delete_what_a_line_needs():
     assert client.delete("/api/stops/999", auth=OPERATOR).status_code == 404
     assert len(client.get("/api/segments", auth=VIEWER).json()) == 39
     assert len(client.get("/api/stops", auth=VIEWER).json()) == 37
+
+
+
+# ---- Adding and deleting routes. Each test makes its own little network of 3 new stops:
+# P -> Q -> R on the way there, R -> P on the way back, and a shortcut P -> R.
+
+def add_small_network(live):
+    """Adds stops P, Q, R and the roads P -> Q, Q -> R, R -> P (60 s each) and P -> R (100 s).
+    Returns (stop ids, segment ids) for delete_rows()."""
+    stop_ids = [live.post("/api/stops", json={"name": name}, auth=OPERATOR).json()["id"] for name in "PQR"]
+    p, q, r = stop_ids
+    segment_ids = [
+        live.post("/api/segments", json={"from_stop_id": a, "to_stop_id": b, "base_time_seconds": seconds},
+                  auth=OPERATOR).json()["id"]
+        for a, b, seconds in [(p, q, 60), (q, r, 60), (r, p, 60), (p, r, 100)]
+    ]
+    return stop_ids, segment_ids
+
+
+def test_add_a_route_put_a_bus_on_it_and_delete_it(monkeypatch):
+    """POST /api/routes: 201, a Location header, the same shape as GET /api/routes/{id}. A bus can
+    drive it at once. Deleting it while the bus drives it is 409; without the bus it is 204, and then
+    no bus can be put on it (404)."""
+    monkeypatch.setattr(clock, "SIMULATION_SPEED", FROZEN)
+    stops, segments = [], []
+    with TestClient(app) as live:
+        try:
+            stops, segments = add_small_network(live)
+            p, q, r = stops
+            response = live.post("/api/routes", json={"line_name": " 99 ", "stops_there": [p, q, r],
+                                                      "stops_back": [r, p]}, auth=OPERATOR)
+            assert response.status_code == 201
+            route = response.json()
+            assert response.headers["Location"] == f"/api/routes/{route['route_id']}"
+            assert route == live.get(response.headers["Location"], auth=VIEWER).json()
+            assert route["line_name"] == "99"
+            assert [(d["direction"], d["towards"], [s["stop_id"] for s in d["stops"]]) for d in route["directions"]] == [
+                (1, "R", [p, q, r]), (-1, "P", [r, p])]
+            assert {"route_id": route["route_id"], "line_name": "99", "total_stops": 3} in live.get(
+                "/api/routes", auth=VIEWER).json()
+
+            bus = live.post("/api/buses", json={"route_id": route["route_id"]}, auth=OPERATOR).json()
+            board = live.get(f"/api/stops/{q}", auth=VIEWER).json()
+            assert board["active_lines"] == ["99"]
+            assert board["arrivals"][0]["eta_seconds"] == 15 + 60  # wait at P, drive P -> Q
+
+            busy = live.delete(f"/api/routes/{route['route_id']}", auth=OPERATOR)
+            assert busy.status_code == 409
+            assert busy.json() == {"detail": f"Not deleted, because bus {bus['bus_id']} still drives line 99"}
+            assert live.get(f"/api/routes/{route['route_id']}", auth=VIEWER).status_code == 200  # still there
+
+            live.delete(f"/api/buses/{bus['bus_id']}", auth=OPERATOR)
+            deleted = live.delete(f"/api/routes/{route['route_id']}", auth=OPERATOR)
+            assert (deleted.status_code, deleted.content) == (204, b"")
+            assert live.get(f"/api/routes/{route['route_id']}", auth=VIEWER).status_code == 404
+            assert live.post("/api/buses", json={"route_id": route["route_id"]}, auth=OPERATOR).status_code == 404
+            assert live.delete(f"/api/routes/{route['route_id']}", auth=OPERATOR).status_code == 404
+            assert live.get(f"/api/stops/{q}", auth=VIEWER).status_code == 200  # its stops stay
+        finally:
+            delete_rows(segment_ids=segments, stop_ids=stops)
+
+
+def test_add_a_route_refuses_bad_input(monkeypatch):
+    """422: blank or long name, fewer than 2 stops, a stop twice, ends that don't meet, an unknown field.
+    404: an unknown stop. 409: no road between two stops, or a closed end stop. 403: a viewer.
+    Nothing is saved."""
+    monkeypatch.setattr(clock, "SIMULATION_SPEED", FROZEN)
+    stops, segments = [], []
+    with TestClient(app) as live:
+        try:
+            stops, segments = add_small_network(live)
+            p, q, r = stops
+            good = {"line_name": "99", "stops_there": [p, q, r], "stops_back": [r, p]}
+            for wrong in [
+                {"line_name": "  "}, {"line_name": "x" * 51},
+                {"stops_there": [p]}, {"stops_there": [p, q, q, r]},
+                {"stops_back": [r, q]},  # does not end where stops_there starts
+                {"stops_back": [q, p]},  # does not start where stops_there ends
+                {"colour": "red"},
+            ]:
+                assert live.post("/api/routes", json={**good, **wrong}, auth=OPERATOR).status_code == 422, wrong
+            not_found = live.post("/api/routes", json={**good, "stops_there": [p, 9999, r]}, auth=OPERATOR)
+            assert (not_found.status_code, not_found.json()) == (404, {"detail": "Stop 9999 not found"})
+            stops.append(live.post("/api/stops", json={"name": "S"}, auth=OPERATOR).json()["id"])  # no roads
+            no_road = live.post("/api/routes", json={**good, "stops_there": [p, stops[3]], "stops_back": [stops[3], p]},
+                                auth=OPERATOR)
+            assert no_road.status_code == 409
+            assert no_road.json() == {"detail": f"Not saved, because line 99 would have no road from S ({stops[3]}) "
+                                                f"to P ({p})"}  # the way back is checked first
+            live.patch(f"/api/stops/{r}", json={"is_closed": True}, auth=OPERATOR)  # on no route yet: allowed
+            closed_end = live.post("/api/routes", json=good, auth=OPERATOR)
+            assert closed_end.status_code == 409
+            assert "would lose an end stop" in closed_end.json()["detail"]
+            assert live.post("/api/routes", json=good, auth=VIEWER).status_code == 403
+            assert len(live.get("/api/routes", auth=VIEWER).json()) == 2  # still lines 1 and 16
+        finally:
+            delete_rows(segment_ids=segments, stop_ids=stops)
+
+
+def test_a_closed_stop_is_remembered_and_checked_when_it_opens(monkeypatch):
+    """Line 99 with Q closed drives P -> R on the shortcut. With Q closed, its roads P -> Q and Q -> R
+    can be deleted, but Q itself can't (the route still lists it: 409). Opening Q again is 409 too,
+    because there is no road to it any more; with a new road P -> Q and Q -> R it opens, and the bus
+    stops at Q again."""
+    monkeypatch.setattr(clock, "SIMULATION_SPEED", FROZEN)
+    stops, segments = [], []
+    with TestClient(app) as live:
+        try:
+            stops, segments = add_small_network(live)
+            p, q, r = stops
+            route_id = live.post("/api/routes", json={"line_name": "99", "stops_there": [p, q, r], "stops_back": [r, p]},
+                                 auth=OPERATOR).json()["route_id"]
+            assert live.patch(f"/api/stops/{q}", json={"is_closed": True}, auth=OPERATOR).status_code == 200
+            live.post("/api/buses", json={"route_id": route_id}, auth=OPERATOR)
+            assert live.get(f"/api/stops/{r}", auth=VIEWER).json()["arrivals"][0]["eta_seconds"] == 15 + 100
+
+            for segment_id in segments[:2]:  # P -> Q and Q -> R
+                assert live.delete(f"/api/segments/{segment_id}", auth=OPERATOR).status_code == 204
+            on_route = live.delete(f"/api/stops/{q}", auth=OPERATOR)
+            assert (on_route.status_code, on_route.json()) == (
+                409, {"detail": f"Not deleted, because a route still stops at stop {q}"})
+            stops_there = live.get(f"/api/routes/{route_id}", auth=VIEWER).json()["directions"][0]["stops"]
+            assert [(stop["stop_id"], stop["is_closed"]) for stop in stops_there] == [(p, False), (q, True), (r, False)]
+
+            no_road = live.patch(f"/api/stops/{q}", json={"is_closed": False}, auth=OPERATOR)
+            assert no_road.status_code == 409
+            assert no_road.json() == {"detail": f"Not saved, because line 99 would have no road from P ({p}) to Q ({q})"}
+
+            for a, b in [(p, q), (q, r)]:
+                segments.append(live.post("/api/segments", json={"from_stop_id": a, "to_stop_id": b,
+                                                                 "base_time_seconds": 60}, auth=OPERATOR).json()["id"])
+            assert live.patch(f"/api/stops/{q}", json={"is_closed": False}, auth=OPERATOR).status_code == 200
+            # The bus has not left P yet (no tick), so it now stops at Q first: Q in 75 s, R in 75 + 15 + 60.
+            assert live.get(f"/api/stops/{q}", auth=VIEWER).json()["arrivals"][0]["eta_seconds"] == 75
+            assert live.get(f"/api/stops/{r}", auth=VIEWER).json()["arrivals"][0]["eta_seconds"] == 150
+        finally:
+            delete_rows(segment_ids=segments, stop_ids=stops)

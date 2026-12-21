@@ -55,3 +55,23 @@ class NewSegment(BaseModel):
         if self.from_stop_id == self.to_stop_id:
             raise ValueError("from_stop_id and to_stop_id must be different stops")
         return self
+
+
+# Body of POST /api/routes: the line name and its stop ids in driving order, for each direction.
+# The bus turns at the end stops, so stops_back starts where stops_there ends and ends where it
+# starts. Each list has at least 2 stops and no stop twice.
+class NewRoute(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    line_name: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=50)]
+    stops_there: list[int] = Field(min_length=2)
+    stops_back: list[int] = Field(min_length=2)
+
+    @model_validator(mode="after")
+    def turns_at_the_end_stops(self):
+        for name, stops in (("stops_there", self.stops_there), ("stops_back", self.stops_back)):
+            if len(set(stops)) != len(stops):
+                raise ValueError(f"a stop appears more than once in {name}")
+        if self.stops_back[0] != self.stops_there[-1] or self.stops_back[-1] != self.stops_there[0]:
+            raise ValueError("stops_back must start where stops_there ends, and end where it starts")
+        return self
