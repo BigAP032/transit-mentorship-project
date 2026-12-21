@@ -51,6 +51,17 @@ def add_bus(route_id):
         return bus
 
 
+# Takes a bus off the road. Returns True, or False if there is no such bus.
+def remove_bus(bus_id):
+    with lock:
+        for bus in state["buses"]:
+            if bus.bus_id == bus_id:
+                # A new list, so a snapshot taken before this stays as it was.
+                state["buses"] = [other for other in state["buses"] if other.bus_id != bus_id]
+                return True
+        return False
+
+
 # Returns (network, buses) as they are right now. Endpoints call this, then work on the copy
 # without holding the lock, so the clock never waits for a slow request.
 def snapshot():

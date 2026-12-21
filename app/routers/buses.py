@@ -1,4 +1,4 @@
-"""The /api/buses endpoints: put a bus on the road and look at one bus."""
+"""The /api/buses endpoints: put a bus on the road, list the buses, look at one, take one off."""
 
 from fastapi import APIRouter, Depends, HTTPException, Response
 
@@ -47,6 +47,25 @@ def add_bus(new: NewBus, response: Response):
     response.headers["Location"] = f"/api/buses/{bus.bus_id}"
     network, _ = clock.snapshot()
     return bus_to_dict(bus, network)
+
+
+# GET /api/buses: the buses on the road right now, in bus id order.
+# ?route_id=1 shows only the buses of that route ([] if it has none).
+@router.get("/api/buses")
+def list_buses(route_id: int | None = None):
+    network, buses = clock.snapshot()
+    return [
+        bus_to_dict(bus, network)
+        for bus in sorted(buses, key=lambda bus: bus.bus_id)
+        if route_id is None or bus.route_id == route_id
+    ]
+
+
+# DELETE /api/buses/{bus_id}: take a bus off the road. 204 with no body, or 404.
+@router.delete("/api/buses/{bus_id}", status_code=204, dependencies=[Depends(require_operator)])
+def delete_bus(bus_id: int):
+    if not clock.remove_bus(bus_id):
+        raise HTTPException(status_code=404, detail=f"Bus {bus_id} not found")
 
 
 # GET /api/buses/{bus_id}: one bus as it is right now, or 404.

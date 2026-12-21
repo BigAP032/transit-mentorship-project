@@ -393,3 +393,41 @@ def test_traffic_jam_reaches_the_running_buses(monkeypatch):
             live.patch("/api/segments/3", json={"traffic_multiplier": 1.0}, auth=OPERATOR)
         arrival = live.get(f"/api/stops/{ASEN_HRISTOFOROV}", auth=VIEWER).json()["arrivals"][0]
         assert (arrival["eta_seconds"], arrival["delay_seconds"]) == (255, 0)  # back to normal
+
+
+def test_list_buses_and_filter_by_route(monkeypatch):
+    """GET /api/buses lists every bus in id order; ?route_id= shows one line; a line with no buses is []."""
+    monkeypatch.setattr(clock, "SIMULATION_SPEED", FROZEN)
+    with TestClient(app) as live:
+        assert live.get("/api/buses", auth=VIEWER).json() == []  # no buses at the start
+        for route_id in (1, 2, 1):
+            live.post("/api/buses", json={"route_id": route_id}, auth=OPERATOR)
+        all_buses = live.get("/api/buses", auth=VIEWER).json()
+        assert [(bus["bus_id"], bus["line_name"]) for bus in all_buses] == [(1, "1"), (2, "16"), (3, "1")]
+        assert all_buses[1] == live.get("/api/buses/2", auth=VIEWER).json()  # same shape as one bus
+        line_1 = live.get("/api/buses?route_id=1", auth=VIEWER).json()
+        assert [bus["bus_id"] for bus in line_1] == [1, 3]
+        assert live.get("/api/buses?route_id=99", auth=VIEWER).json() == []
+        assert live.get("/api/buses?route_id=x", auth=VIEWER).status_code == 422
+
+
+def test_delete_a_bus(monkeypatch):
+    """DELETE /api/buses/{id} takes the bus off the road: 204 with no body, then it's gone (404);
+    the other bus stays. A viewer gets 403, an unknown bus 404."""
+    monkeypatch.setattr(clock, "SIMULATION_SPEED", FROZEN)
+    with TestClient(app) as live:
+        live.post("/api/buses", json={"route_id": 1}, auth=OPERATOR)
+        live.post("/api/buses", json={"route_id": 2}, auth=OPERATOR)
+        assert live.delete("/api/buses/1").status_code == 401
+        assert live.delete("/api/buses/1", auth=VIEWER).status_code == 403
+        response = live.delete("/api/buses/1", auth=OPERATOR)
+        assert response.status_code == 204
+        assert response.content == b""
+        assert live.get("/api/buses/1", auth=VIEWER).status_code == 404
+        assert [bus["bus_id"] for bus in live.get("/api/buses", auth=VIEWER).json()] == [2]
+        again = live.delete("/api/buses/1", auth=OPERATOR)
+        assert again.status_code == 404
+        assert again.json() == {"detail": "Bus 1 not found"}
+        # The board no longer shows the deleted bus.
+        arrivals = live.get(f"/api/stops/{ASEN_HRISTOFOROV}", auth=VIEWER).json()["arrivals"]
+        assert [arrival["bus_id"] for arrival in arrivals] == [2]
