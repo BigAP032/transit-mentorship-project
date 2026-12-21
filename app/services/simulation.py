@@ -22,8 +22,9 @@ class Network:
     graph: dict  # {stop_id: [(next_stop_id, seconds with traffic), ...]}
     base_graph: dict  # the same, with no traffic (base times)
     route_stops: dict  # {(route_id, direction): [stop_id, ...]} in driving order
-    stop_names: dict  # {stop_id: name}
+    stop_names: dict  # {stop_id: name}, every stop, closed ones too
     line_names: dict  # {route_id: line name, e.g. "16"}
+    closed_stops: frozenset = frozenset()  # ids of the closed stops (left out of graph and route_stops)
 
 
 # One bus. A "leg" is the drive from one stop of its line to the next.
@@ -38,23 +39,79 @@ class Bus:
     seconds_left: int
     leg_seconds: int = 0  # how long the current leg takes, with traffic
     leg_base_seconds: int = 0  # how long the current leg takes with no traffic
+    from_stop_id: int | None = None  # the stop it left from (MOVING); kept, as the stop lists can change
 
 
-# Copies the network from the database. Called once; after that the buses only use the copy.
+# Copies the network from the database. Called at the start and after every change; in between
+# the buses only use the copy.
 def load_network(session):
-    segments = session.scalars(select(Segment)).all()  # a list, because it is used twice below
-    route_stops = {}
-    in_order = select(RouteStop).order_by(RouteStop.route_id, RouteStop.direction, RouteStop.stop_order)
-    for route_stop in session.scalars(in_order):
-        key = (route_stop.route_id, route_stop.direction)
-        route_stops.setdefault(key, []).append(route_stop.stop_id)
-    return Network(
-        graph=build_graph(segments),
-        base_graph=build_graph(segments, with_traffic=False),
-        route_stops=route_stops,
-        stop_names={stop.id: stop.name for stop in session.scalars(select(Stop))},
-        line_names={route.id: route.line_name for route in session.scalars(select(Route))},
+    return build_network(
+        stops=session.scalars(select(Stop)).all(),
+        segments=session.scalars(select(Segment)).all(),
+        routes=session.scalars(select(Route)).all(),
+        route_stops=session.scalars(select(RouteStop)).all(),
     )
+
+
+# Makes the network from the rows of the 4 tables (the tests pass rows made by hand).
+# Closed things are left out here, but stay in the database: a closed segment, every segment into
+# or out of a closed stop (so no bus drives through it), and a closed stop from the routes' stop
+# lists (so no bus stops there). Opening them again brings them back, and Dijkstra uses them again.
+def build_network(stops, segments, routes, route_stops):
+    closed_stops = frozenset(stop.id for stop in stops if stop.is_closed)
+    open_segments = [
+        segment for segment in segments
+        if not segment.is_closed
+        and segment.from_stop_id not in closed_stops
+        and segment.to_stop_id not in closed_stops
+    ]
+    stop_lists = {}
+    in_order = sorted(route_stops, key=lambda row: (row.route_id, row.direction, row.stop_order))
+    for route_stop in in_order:
+        if route_stop.stop_id not in closed_stops:
+            stop_lists.setdefault((route_stop.route_id, route_stop.direction), []).append(route_stop.stop_id)
+    return Network(
+        graph=build_graph(open_segments),
+        base_graph=build_graph(open_segments, with_traffic=False),
+        route_stops=stop_lists,
+        stop_names={stop.id: stop.name for stop in stops},
+        line_names={route.id: route.line_name for route in routes},
+        closed_stops=closed_stops,
+    )
+
+
+# The check that runs before a change is saved: can every line still drive from each of its stops
+# to the next one? Returns None if it can, or a message naming the first line that is cut off.
+def find_cut_off_line(network):
+    for (route_id, direction), stops in network.route_stops.items():
+        line = network.line_names[route_id]
+        if len(stops) < 2:
+            return f"line {line} would have fewer than 2 open stops in direction {direction}"
+        for from_stop_id, to_stop_id in zip(stops, stops[1:]):
+            if shortest_path(network.graph, from_stop_id, to_stop_id) is None:
+                return (
+                    f"line {line} would have no road from {network.stop_names[from_stop_id]} ({from_stop_id}) "
+                    f"to {network.stop_names[to_stop_id]} ({to_stop_id})"
+                )
+    return None
+
+
+# The stop the bus stands at (AT_STOP) or drives to (MOVING).
+def bus_stop_id(bus, network):
+    return network.route_stops[(bus.route_id, bus.direction)][bus.stop_index]
+
+
+# The same bus in a new network: stop_index points into the stop list, and closing or opening a
+# stop shifts the list, so it is looked up again by stop id. Returns None if the bus's stop or
+# route is not in the new network (the change must then be refused).
+def move_to_network(bus, old_network, new_network):
+    new_stops = new_network.route_stops.get((bus.route_id, bus.direction))
+    stop_id = bus_stop_id(bus, old_network)
+    if new_stops is None or stop_id not in new_stops:
+        return None
+    bus = copy(bus)
+    bus.stop_index = new_stops.index(stop_id)
+    return bus
 
 
 # A new bus at the first stop of its line. It waits there first, like at any stop.
@@ -109,6 +166,7 @@ def move_bus(bus, network):
         bus.stop_index += 1
         to_stop_id = stops[bus.stop_index]
         bus.status = "MOVING"
+        bus.from_stop_id = from_stop_id
         bus.leg_seconds = drive_seconds(network.graph, from_stop_id, to_stop_id)
         bus.leg_base_seconds = drive_seconds(network.base_graph, from_stop_id, to_stop_id)
         bus.seconds_left = bus.leg_seconds

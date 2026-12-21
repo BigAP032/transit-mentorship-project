@@ -15,3 +15,5 @@ class Segment(Base):
     to_stop_id: Mapped[int] = mapped_column(ForeignKey("stops.id"))
     base_time_seconds: Mapped[int]
     traffic_multiplier: Mapped[float] = mapped_column(default=1.0)
+    # A closed segment (street) stays in the database, but no bus drives on it until it is opened again.
+    is_closed: Mapped[bool] = mapped_column(default=False)

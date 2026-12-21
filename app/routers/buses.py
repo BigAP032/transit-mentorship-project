@@ -21,7 +21,7 @@ def bus_to_dict(bus, network):
         to_stop_id = stops[bus.stop_index + 1]
     else:
         current_stop_id = None
-        from_stop_id = stops[bus.stop_index - 1]
+        from_stop_id = bus.from_stop_id  # the stop it really left, even if a stop opened in between since
         to_stop_id = stops[bus.stop_index]
     return {
         "bus_id": bus.bus_id,
