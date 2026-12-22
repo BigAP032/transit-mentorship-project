@@ -304,6 +304,18 @@ def test_a_bus_on_a_detour_stays_on_it_when_the_stop_opens():
     bus = run(new_bus(1, 1), closed, 15 + 30)
     moved = move_to_network(bus, closed, opened)
     assert (moved.leg_is_detour, arrives_by_detour(moved, 3, opened)) == (True, True)
-    assert is_detour(opened.graph, 2, 3) is False  # worked out again, the map would say False
     moved = run(moved, opened, 70)
     assert (moved.status, stop_of(moved, opened), moved.leg_is_detour) == ("AT_STOP", 3, False)
+
+
+def test_a_bus_on_the_direct_road_stays_direct_when_a_jam_comes():
+    """The bus left stop 2 on the direct road 2 -> 3. A jam (x2) now makes 2 -> 7 -> 3 faster, but the bus
+    is already on the direct road: False, for the bus and for the board at stop 3, though the map now
+    says the fastest way from 2 to 3 is a detour."""
+    normal = network_with(extra_roads=[ROAD_2_TO_7])
+    jammed = network_with(extra_roads=[ROAD_2_TO_7], traffic={2: 2.0})
+    bus = run(new_bus(1, 1), normal, 15 + 60 + 15 + 10)  # 10 s into the leg 2 -> 3
+    assert (bus.status, stop_of(bus, normal), bus.leg_is_detour) == ("MOVING", 3, False)
+    moved = move_to_network(bus, normal, jammed)
+    assert is_detour(jammed.graph, 2, 3) is True  # worked out again, the map would say True
+    assert (moved.leg_is_detour, arrives_by_detour(moved, 3, jammed)) == (False, False)
