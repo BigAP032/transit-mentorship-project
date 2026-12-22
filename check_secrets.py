@@ -17,9 +17,6 @@ from load_env import read_env
 
 ROOT = Path(__file__).resolve().parent
 MIN_SECRET_LENGTH = 6  # ignore tiny values like "1" to avoid false alarms
-# .env settings that are not secret, so their values may appear in files.
-# POSTGRES_HOST is 127.0.0.1 (this PC), which is also in the README and docs.
-NOT_SECRET = {"POSTGRES_HOST"}
 
 
 def git_files(*args):
@@ -55,7 +52,7 @@ def main():
     secrets = {
         name: value
         for name, value in read_env(ROOT / ".env").items()
-        if len(value) >= MIN_SECRET_LENGTH and name not in NOT_SECRET
+        if len(value) >= MIN_SECRET_LENGTH
     }
     commit_candidates = sorted(set(tracked) | set(git_files("--others", "--exclude-standard")))
     for name in commit_candidates:
