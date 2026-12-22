@@ -289,7 +289,7 @@ def test_post_buses_and_see_them_on_the_board(monkeypatch):
         assert second.json() == {
             "bus_id": 2, "route_id": 1, "line_name": "1", "status": "AT_STOP", "direction": 1,
             "towards": "Trimontium", "current_stop_id": 1, "from_stop_name": "kv. Yuzhen",
-            "to_stop_name": "Yuzhen Polah", "seconds_left": 15,
+            "to_stop_name": "Yuzhen Polah", "seconds_left": 15, "is_detouring": False,
         }
 
         board = live.get(f"/api/stops/{ASEN_HRISTOFOROV}", auth=VIEWER).json()
@@ -878,5 +878,44 @@ def test_a_closed_stop_is_remembered_and_checked_when_it_opens(monkeypatch):
             # The bus has not left P yet (no tick), so it now stops at Q first: Q in 75 s, R in 75 + 15 + 60.
             assert live.get(f"/api/stops/{q}", auth=VIEWER).json()["arrivals"][0]["eta_seconds"] == 75
             assert live.get(f"/api/stops/{r}", auth=VIEWER).json()["arrivals"][0]["eta_seconds"] == 150
+        finally:
+            delete_rows(segment_ids=segments, stop_ids=stops)
+
+
+def test_is_detouring_on_the_board_and_the_bus(monkeypatch):
+    """Yuzhen Polah (2) closed, detour 1 -> Detour -> 3. The board at CDG Valentina (3) says line 1 comes
+    by a detour, the board at Asen Hristoforov St (4) says it doesn't (3 -> 4 is direct). The bus says
+    true while it drives the detour, still true when stop 2 opens mid-leg, and false once it is at 3."""
+    monkeypatch.setattr(clock, "SIMULATION_SPEED", FROZEN)
+    stops, segments = [], []
+    with TestClient(app) as live:
+        try:
+            live.post("/api/buses", json={"route_id": 1}, auth=OPERATOR)
+
+            def detouring_at(stop_id):
+                return live.get(f"/api/stops/{stop_id}", auth=VIEWER).json()["arrivals"][0]["is_detouring"]
+
+            def bus():
+                return live.get("/api/buses/1", auth=VIEWER).json()
+
+            assert (detouring_at(CDG_VALENTINA), detouring_at(ASEN_HRISTOFOROV)) == (False, False)
+            stops, segments = add_detour(live, 1, CDG_VALENTINA, 40)
+            live.patch(f"/api/stops/{YUZHEN_POLAH}", json={"is_closed": True}, auth=OPERATOR)
+            assert (detouring_at(CDG_VALENTINA), detouring_at(ASEN_HRISTOFOROV)) == (True, False)
+            assert detouring_at(1) is False  # it stands there
+            assert bus()["is_detouring"] is False  # still waiting at stop 1
+
+            for _ in range(15):  # it leaves stop 1 on the detour
+                clock.tick()
+            assert (bus()["status"], bus()["is_detouring"]) == ("MOVING", True)
+            assert [b["is_detouring"] for b in live.get("/api/buses", auth=VIEWER).json()] == [True]
+
+            live.patch(f"/api/stops/{YUZHEN_POLAH}", json={"is_closed": False}, auth=OPERATOR)
+            assert bus()["is_detouring"] is True  # it is still on the detour it chose
+            assert detouring_at(CDG_VALENTINA) is True
+
+            for _ in range(80):  # it reaches stop 3
+                clock.tick()
+            assert (bus()["status"], bus()["current_stop_id"], bus()["is_detouring"]) == ("AT_STOP", 3, False)
         finally:
             delete_rows(segment_ids=segments, stop_ids=stops)

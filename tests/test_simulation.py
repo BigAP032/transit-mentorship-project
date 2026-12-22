@@ -3,8 +3,8 @@
 from app.models import Route, RouteStop, Segment, Stop
 from app.services.routing import build_graph
 from app.services.simulation import (
-    Network, arrival_times, build_network, drive_seconds, eta_and_delay, find_cut_off_line,
-    move_to_network, new_bus, step,
+    Network, arrival_times, arrives_by_detour, build_network, drive_seconds, eta_and_delay,
+    find_cut_off_line, is_detour, move_to_network, new_bus, step,
 )
 
 
@@ -128,16 +128,19 @@ def test_a_stop_behind_the_bus_gets_the_time_it_comes_back():
 # Stop 7 is a detour stop that no line stops at: 1 -> 7 -> 3, 50 s each. A bus only takes it when
 # stop 2 is closed: while stop 2 is open it is one of the bus's stops, so the bus drives there first.
 
-def make_rows(closed_stops=(), closed_segments=(), with_detour=True):
-    """The rows of the 4 tables, made in memory only (never saved). Returns (stops, segments, routes, route_stops)."""
+def make_rows(closed_stops=(), closed_segments=(), with_detour=True, extra_roads=(), traffic=None):
+    """The rows of the 4 tables, made in memory only (never saved). Returns (stops, segments, routes, route_stops).
+    extra_roads: more (segment id, from, to, seconds); traffic: {segment id: multiplier}."""
     names = {1: "A", 2: "B", 3: "C", 4: "D", 5: "E", 6: "F", 7: "Detour"}
     stops = [Stop(id=stop_id, name=name, is_closed=stop_id in closed_stops) for stop_id, name in names.items()]
     roads = [(1, 1, 2, 60), (2, 2, 3, 60), (3, 3, 4, 60), (4, 4, 5, 60), (5, 5, 6, 60), (6, 6, 1, 60)]
     if with_detour:
         roads += [(7, 1, 7, 50), (8, 7, 3, 50)]
+    roads += list(extra_roads)
+    traffic = traffic or {}
     segments = [
         Segment(id=segment_id, from_stop_id=a, to_stop_id=b, base_time_seconds=seconds,
-                traffic_multiplier=1.0, is_closed=segment_id in closed_segments)
+                traffic_multiplier=traffic.get(segment_id, 1.0), is_closed=segment_id in closed_segments)
         for segment_id, a, b, seconds in roads
     ]
     routes = [Route(id=1, line_name="1")]
@@ -248,3 +251,59 @@ def test_a_bus_at_or_driving_to_a_closing_stop_is_in_the_way():
     assert stop_of(driving_to_2, opened) == stop_of(standing_at_2, opened) == 2
     assert move_to_network(driving_to_2, opened, closed) is None
     assert move_to_network(standing_at_2, opened, closed) is None
+
+
+
+# ---- Detours: the fastest path between two stops of a line is not the direct segment.
+ROAD_2_TO_7 = (9, 2, 7, 50)  # with 7 -> 3, a second way from stop 2 to stop 3 (100 s instead of 60 s)
+
+
+def test_no_detour_when_everything_is_open():
+    """With nothing closed every leg is the direct segment: the bus and the board say False."""
+    network = network_with()
+    assert is_detour(network.graph, 1, 2) is False
+    bus = run(new_bus(1, 1), network, 15)  # it has just left stop 1 for stop 2
+    assert (bus.status, bus.leg_is_detour) == ("MOVING", False)
+    assert [arrives_by_detour(bus, stop_id, network) for stop_id in (1, 2, 3, 4)] == [False] * 4
+
+
+def test_closed_stop_means_a_detour_for_that_leg_only():
+    """Stop 2 closed: the leg 1 -> 3 goes 1 -> 7 -> 3, a detour; the next leg 3 -> 4 does not."""
+    network = network_with(closed_stops={2})
+    assert is_detour(network.graph, 1, 3) is True
+    bus = new_bus(1, 1)
+    assert (arrives_by_detour(bus, 3, network), arrives_by_detour(bus, 4, network)) == (True, False)
+    assert arrives_by_detour(bus, 1, network) is False  # it stands there
+    bus = run(bus, network, 15)
+    assert (bus.status, bus.leg_is_detour) == ("MOVING", True)
+    bus = run(bus, network, 100)  # it reaches stop 3
+    assert (bus.status, stop_of(bus, network), bus.leg_is_detour) == ("AT_STOP", 3, False)
+    bus = run(bus, network, 15)  # it leaves for stop 4 on the direct road
+    assert (bus.status, stop_of(bus, network), bus.leg_is_detour) == ("MOVING", 4, False)
+
+
+def test_closed_segment_means_a_detour():
+    """Segment 2 -> 3 closed, but 2 -> 7 -> 3 is open: no stop is closed, and the leg is still a detour."""
+    network = network_with(closed_segments={2}, extra_roads=[ROAD_2_TO_7])
+    assert network.route_stops[(1, 1)] == [1, 2, 3, 4]
+    assert is_detour(network.graph, 2, 3) is True
+    assert is_detour(network.graph, 1, 2) is False
+
+
+def test_a_jam_that_makes_another_road_faster_is_a_detour():
+    """2 -> 3 is 60 s, 2 -> 7 -> 3 is 100 s. Traffic x1.5 (90 s) keeps the direct road; x2 (120 s) makes
+    the other road faster, so the bus takes it: a detour."""
+    assert is_detour(network_with(extra_roads=[ROAD_2_TO_7], traffic={2: 1.5}).graph, 2, 3) is False
+    assert is_detour(network_with(extra_roads=[ROAD_2_TO_7], traffic={2: 2.0}).graph, 2, 3) is True
+
+
+def test_a_bus_on_a_detour_stays_on_it_when_the_stop_opens():
+    """The bus left on the detour 1 -> 7 -> 3. Stop 2 opens mid-leg: it is still on the detour (True),
+    for the bus and for the board at stop 3, until it arrives."""
+    closed, opened = network_with(closed_stops={2}), network_with()
+    bus = run(new_bus(1, 1), closed, 15 + 30)
+    moved = move_to_network(bus, closed, opened)
+    assert (moved.leg_is_detour, arrives_by_detour(moved, 3, opened)) == (True, True)
+    assert is_detour(opened.graph, 2, 3) is False  # worked out again, the map would say False
+    moved = run(moved, opened, 70)
+    assert (moved.status, stop_of(moved, opened), moved.leg_is_detour) == ("AT_STOP", 3, False)

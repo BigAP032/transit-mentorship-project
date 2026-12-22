@@ -40,6 +40,7 @@ class Bus:
     leg_seconds: int = 0  # how long the current leg takes, with traffic
     leg_base_seconds: int = 0  # how long the current leg takes with no traffic
     from_stop_id: int | None = None  # the stop it left from (MOVING); kept, as the stop lists can change
+    leg_is_detour: bool = False  # True while it drives a leg the long way (see is_detour)
 
 
 # Copies the network from the database. Called at the start and after every change; in between
@@ -133,6 +134,27 @@ def drive_seconds(graph, from_stop_id, to_stop_id):
     return shortest_path(graph, from_stop_id, to_stop_id)[0]  # [0] = seconds, [1] = the stops
 
 
+# True if the fastest path between two stops of a line is not the direct segment, e.g. because
+# a stop or segment on the way is closed, or a jam makes another road faster.
+# shortest_path() gives the stops of the path: [from, to] is the direct segment, more is a detour.
+def is_detour(graph, from_stop_id, to_stop_id):
+    return len(shortest_path(graph, from_stop_id, to_stop_id)[1]) > 2
+
+
+# True if the bus will reach this stop by a detour (for the arrivals board).
+# The current leg uses what the bus chose when it left (the map may have changed since);
+# a later leg is worked out on the map as it is now. A bus standing at the stop: False.
+def arrives_by_detour(bus, stop_id, network):
+    stops = network.route_stops[(bus.route_id, bus.direction)]
+    if stops[bus.stop_index] == stop_id:
+        return bus.status == "MOVING" and bus.leg_is_detour
+    for direction in (bus.direction, -bus.direction):
+        stops = network.route_stops[(bus.route_id, direction)]
+        if stop_id in stops[1:]:  # the leg that ends at this stop starts at the stop before it
+            return is_detour(network.graph, stops[stops.index(stop_id) - 1], stop_id)
+    return False
+
+
 # True if this is the last stop of the direction's stop list: the end of the line.
 def is_last_stop(stop_index, stops):
     return stop_index == len(stops) - 1
@@ -159,6 +181,7 @@ def move_bus(bus, network):
     if bus.status == "MOVING":
         # It has arrived at the stop it was driving to.
         bus.status = "AT_STOP"
+        bus.leg_is_detour = False
         bus.seconds_left = stop_wait(bus.stop_index, stops)
         if is_last_stop(bus.stop_index, stops):
             # The end of the line: rest here, then drive back on the other direction's stops.
@@ -175,6 +198,9 @@ def move_bus(bus, network):
         bus.from_stop_id = from_stop_id
         bus.leg_seconds = drive_seconds(network.graph, from_stop_id, to_stop_id)
         bus.leg_base_seconds = drive_seconds(network.base_graph, from_stop_id, to_stop_id)
+        # Decided now and kept for the whole leg, like its time: reopening a road mid-leg doesn't
+        # bring a bus back from the detour it is already on.
+        bus.leg_is_detour = is_detour(network.graph, from_stop_id, to_stop_id)
         bus.seconds_left = bus.leg_seconds
     return bus
 

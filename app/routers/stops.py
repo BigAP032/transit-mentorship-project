@@ -9,7 +9,7 @@ from app.db.database import engine
 from app.models import RouteStop, Segment, Stop
 from app.schemas.transit import NewStop, StopChange
 from app.services import clock
-from app.services.simulation import eta_and_delay
+from app.services.simulation import arrives_by_detour, eta_and_delay
 
 router = APIRouter()
 
@@ -81,7 +81,7 @@ def get_stop(stop_id: int):
             "eta_minutes": eta_seconds // 60,  # rounded down: 115 s = 1 min
             "eta_seconds": eta_seconds,
             "delay_seconds": delay_seconds,
-            "is_detouring": False,  # the sample data has only one way between two stops
+            "is_detouring": arrives_by_detour(bus, stop_id, network),
         })
     arrivals.sort(key=lambda arrival: arrival["eta_seconds"])
 
