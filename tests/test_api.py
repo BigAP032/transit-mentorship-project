@@ -41,13 +41,6 @@ def teardown_module():
         session.commit()
 
 
-def test_hello_returns_hello_world():
-    """GET /api/hello answers 200 OK with the message read from PostgreSQL."""
-    response = client.get("/api/hello", auth=VIEWER)
-    assert response.status_code == 200
-    assert response.json()["text"] == "Hello, World!"
-
-
 def test_list_stops_returns_sample_stops():
     """GET /api/stops answers 200 OK with the 37 sample stops, in id order: the 20 stops of the
     way there first, then the 17 "(opposite)" stops of the way back."""
@@ -131,7 +124,7 @@ def test_viewer_may_not_change_data():
 
 def test_every_endpoint_needs_a_login():
     """Without a login every endpoint is 401; with a viewer's or an operator's login it's 200."""
-    paths = ["/api/hello", "/api/stops", "/api/segments", "/api/segments/3", "/api/routes", "/api/routes/2"]
+    paths = ["/api/stops", "/api/segments", "/api/segments/3", "/api/routes", "/api/routes/2"]
     for path in paths:
         assert client.get(path).status_code == 401
         assert client.get(path, auth=VIEWER).status_code == 200

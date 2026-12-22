@@ -60,7 +60,7 @@ without a server or a database.
 
 | File | What it is | Its job | Uses | Used by |
 |---|---|---|---|---|
-| `app/main.py` | the entry point | creates the tables, adds the sample data, starts/stops the clock (lifespan), plugs in the routers, puts the login check on every endpoint; holds `GET /api/hello` | `db/database`, `db/seed`, `models`, `core/security`, `routers/*`, `services/clock` | uvicorn, tests |
+| `app/main.py` | the entry point | creates the tables, adds the sample data, starts/stops the clock (lifespan), plugs in the routers, puts the login check on every endpoint | `db/database`, `db/seed`, `models`, `core/security`, `routers/*`, `services/clock` | uvicorn, tests |
 | `app/db/database.py` | the connection | makes the one `engine` (the connection to PostgreSQL) and `Base` (the parent class of every table) | `load_env.py` | every model, `main`, `security`, routers, scripts, tests |
 | `app/db/seed.py` | sample data | `add_sample_data()`: 2 lines, each with its stops there and back (37 stops: 20 + 17 "(opposite)" twins), 39 one-way segments, only if the database is empty | `models` | `main` |
 | `app/models/__init__.py` | the list of tables | imports every table class, so `create_all()` sees them all | every model file | everything that says `from app.models import ...` |
@@ -69,7 +69,6 @@ without a server or a database.
 | `app/models/route.py` | table `routes` | a bus line, e.g. "16" | `db/database` | `models/__init__` |
 | `app/models/route_stop.py` | table `route_stops` | which stops a line has in each direction (1 there, -1 back), in which order | `db/database` | `models/__init__` |
 | `app/models/user.py` | table `users` | a login: username, salt, password hash, role | `db/database` | `models/__init__` |
-| `app/models/message.py` | table `messages` | the "Hello, World!" row from the first week | `db/database` | `models/__init__` |
 | `app/core/config.py` | settings | reads `SIMULATION_SPEED` from `.env` | `load_env.py` | `services/clock`, tests |
 | `app/core/security.py` | login and roles | hashes passwords, adds users, `require_login` (401), `require_operator` (403) | `db/database`, `models` | `main`, `routers/segments`, `routers/buses`, `create_user.py`, tests |
 | `app/schemas/transit.py` | request bodies | `SegmentChange`, `StopChange`, `NewStop`, `NewSegment`, `NewRoute`, `NewBus`: Pydantic checks the JSON and answers 422 if it is wrong | (none) | `routers/*` |
@@ -108,7 +107,7 @@ without a server or a database.
 | `requirements.txt` | the Python packages to install |
 | `.env.example` | the setting names for `.env` (`POSTGRES_PASSWORD`, `SIMULATION_SPEED`), no values |
 | `.gitignore` | what Git must never save: `.env`, `.venv/`, caches, `brain/`, `CLAUDE.md` |
-| `Plovdiv Transit/*.yml` | the Bruno requests, one file per request; each one that needs a login asks for the username and password when sent |
+| `Plovdiv Transit/*.yml` | the Bruno requests, one file per request; the login is set once on the collection (`{{username}}`/`{{password}}`) and every request inherits it; the values are secret variables of the `environments/Local.yml` environment, kept by Bruno on this PC, not in the file; `baseUrl` there is the server address |
 
 ## Four journeys through the code
 

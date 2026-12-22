@@ -15,7 +15,6 @@ D:\Mentorship\
 │   │   └── seed.py
 │   ├── models/
 │   │   ├── __init__.py
-│   │   ├── message.py
 │   │   ├── route.py
 │   │   ├── route_stop.py
 │   │   ├── segment.py

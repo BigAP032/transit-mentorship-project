@@ -7,12 +7,10 @@ import asyncio
 from contextlib import asynccontextmanager, suppress
 
 from fastapi import Depends, FastAPI
-from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.core.security import require_login
 from app.db.database import Base, engine
-from app.models import Message
 from app.db.seed import add_sample_data
 from app.routers import buses, routes, segments, stops
 from app.services import clock
@@ -22,8 +20,6 @@ Base.metadata.create_all(engine)
 
 # 2. Sample data, only added if the table is still empty.
 with Session(engine) as session:
-    if session.scalar(select(Message)) is None:
-        session.add(Message(text="Hello, World!"))
     add_sample_data(session)
     session.commit()
 
@@ -52,11 +48,3 @@ app.include_router(stops.router)
 app.include_router(segments.router)
 app.include_router(routes.router)
 app.include_router(buses.router)
-
-
-# GET /api/hello reads the message from PostgreSQL.
-@app.get("/api/hello")
-def hello():
-    with Session(engine) as session:
-        message = session.scalar(select(Message))
-        return {"id": message.id, "text": message.text}

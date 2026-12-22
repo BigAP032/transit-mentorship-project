@@ -3,7 +3,7 @@
 A REST API for Plovdiv passengers: ask for a bus stop and get how long until the next bus arrives and how late it is.
 Bus data is **simulated** (Plovdiv does not publish open transit data). Lines covered: **1** and **16**.
 
-**Current stage:** the 4 transit tables (stops, segments, routes, route stops) exist in PostgreSQL. The sample data is part of lines 1 and 16 (20 real stops, made-up travel times). Dijkstra finds the fastest path between two stops (`app/services/routing.py`, tests only, no endpoint yet). `GET /api/stops` lists the stops, and `GET /api/hello` still reads "Hello, World!".
+**Current stage:** the 4 transit tables (stops, segments, routes, route stops) exist in PostgreSQL. The sample data is part of lines 1 and 16 (20 real stops, made-up travel times). Dijkstra finds the fastest path between two stops (`app/services/routing.py`, tests only, no endpoint yet). `GET /api/stops` lists the stops.
 
 ## Tech stack
 - **Python (app/)**: FastAPI web server, SQLAlchemy 2.0 ORM, Pydantic v2, pytest
@@ -28,7 +28,7 @@ docker compose up -d
 .venv\Scripts\activate
 uvicorn app.main:app --reload
 ```
-Then open http://127.0.0.1:8000/api/hello (or http://127.0.0.1:8000/docs).
+Then open http://127.0.0.1:8000/docs.
 
 The simulation starts with the server, with no buses. Put a bus on the road with `POST /api/buses`
 (an operator login, body `{"route_id": 1}`), then watch `GET /api/stops/4` count down.
@@ -36,6 +36,8 @@ To run it faster, e.g. for a demo, set `SIMULATION_SPEED=10` in `.env` and resta
 An operator can also change the network while it runs: add and delete stops, segments and routes, and close a
 stop or segment (`PATCH` with `{"is_closed": true}`) so the buses drive around it. Every change is checked first
 (see `docs/API.md`); the Bruno folder `Plovdiv Transit/NETWORK CHANGES` walks through it in order.
+Bruno login: pick the **Local** environment and type your operator and viewer logins into its secret variables
+(Environments > Local). The server address is `baseUrl` in the same environment.
 Stop PostgreSQL with `docker compose down` (the data is kept).
 
 ## Run the tests

@@ -18,7 +18,6 @@ D:\Mentorship\
 │   │   └── seed.py             The sample data: part of lines 1 and 16
 │   ├── models/                 The tables, one file per table
 │   │   ├── __init__.py         Imports every table, so create_all() sees all of them
-│   │   ├── message.py          messages: the hello world row
 │   │   ├── route.py            routes: bus lines
 │   │   ├── route_stop.py       route_stops: the stops of a line in each direction, in order
 │   │   ├── segment.py          segments: roads between stops
@@ -119,7 +118,7 @@ database, `.env.example` lists the settings, and `check_secrets.py`, `create_use
 
 Week of Dec 23 (see `docs/PLAN.md`): these files are filled.
 - `app/db/database.py`: the connection
-- `app/models/`: the 4 transit tables, the `users` table and the hello world's `messages`, one file each
+- `app/models/`: the 4 transit tables and the `users` table, one file each
 - `app/core/security.py`: password hashing, `require_login` (every endpoint) and `require_operator`
 - `create_user.py`: adds a login to the `users` table
 - `app/db/seed.py`: the sample data for lines 1 and 16
@@ -135,7 +134,7 @@ Week of Dec 23 (see `docs/PLAN.md`): these files are filled.
 - `run_simulation.py`: the demo script
 
 `app/main.py` creates the tables, adds the sample data, starts and stops the simulation clock
-(lifespan), plugs in the stops, segments, routes and buses routers, and still holds `GET /api/hello`.
+(lifespan), and plugs in the stops, segments, routes and buses routers.
 
 Every file of the finished layout is in place. These files are still empty and get their
 code in the step that needs it:
