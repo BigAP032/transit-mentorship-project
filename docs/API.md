@@ -121,11 +121,12 @@ Returns `200 OK`:
   traffic (base times) and 15 s at every route stop, along the route's own stops. So it is the delay **from now on**:
   it does not remember delay the bus built up earlier.
 - `is_detouring`: the bus reaches this stop by another way than the direct segment of its route, because that
-  segment is closed or so jammed that another way is faster. This repo always answers `false` for now, even when
-  a bus drives a detour (detours are possible since Dec 21; working this out is a later step).
+  segment is closed (or a stop on the way is), or so jammed that another way is faster. Worked out with Dijkstra:
+  the fastest path of the leg that ends at this stop is more than the direct segment. For the leg the bus drives
+  now, it is what the bus chose when it left (see #6). A bus standing at this stop: `false`.
 - `is_closed`: `true` if the stop is closed (#18). A closed stop has no `active_lines` and no `arrivals`.
-- `active_lines`: the lines whose route stops here, sorted like numbers, plus `"<line> (detouring)"` for lines whose
-  buses pass this stop only because of a detour.
+- `active_lines`: the lines whose route stops here, sorted like numbers. (The demo build also adds
+  `"<line> (detouring)"` for lines whose buses pass this stop only because of a detour; this repo leaves that out.)
 - A bus standing at this stop is listed with `eta_seconds: 0`.
 - ETAs cover one whole round trip (there, rest at the end, back): a bus that has just left this stop is listed with
   the time it comes back.
@@ -255,7 +256,8 @@ Returns `200 OK`:
     "current_stop_id": null,
     "from_stop_name": "kv. Yuzhen",
     "to_stop_name": "Yuzhen Polah",
-    "seconds_left": 45
+    "seconds_left": 45,
+    "is_detouring": false
   },
   {
     "bus_id": 3,
@@ -267,7 +269,8 @@ Returns `200 OK`:
     "current_stop_id": 1,
     "from_stop_name": "kv. Yuzhen",
     "to_stop_name": "Yuzhen Polah",
-    "seconds_left": 15
+    "seconds_left": 15,
+    "is_detouring": false
   }
 ]
 ```
@@ -279,6 +282,10 @@ Returns `200 OK`:
 - `AT_STOP`: `current_stop_id` is set, `from_stop_name` is the stop it stands at, `to_stop_name` is the stop of its
   line it drives to next.
 - `seconds_left`: simulated seconds left of the wait (`AT_STOP`) or of the drive (`MOVING`).
+- `is_detouring`: `true` while the bus drives a leg the long way (its fastest path is not the direct segment: a
+  stop or segment on the way is closed, or a jam makes another road faster). Decided when the bus leaves a stop and
+  kept until it arrives, like the leg's time: opening the road again mid-leg doesn't bring it back from the detour,
+  and a jam that comes mid-leg doesn't put it on one. `false` while it stands at a stop.
 - No shifts yet: a bus drives its line there and back until the server stops. (The demo build has
   `trips_remaining` and `current_segment_id` too; this repo leaves them out for now.)
 
@@ -449,7 +456,8 @@ route, where it waits 15 s like at any stop. The body has the same shape as #6:
   "current_stop_id": 1,
   "from_stop_name": "kv. Yuzhen",
   "to_stop_name": "Yuzhen Polah",
-  "seconds_left": 15
+  "seconds_left": 15,
+  "is_detouring": false
 }
 ```
 Returns `404` if the route does not exist.
@@ -575,7 +583,8 @@ The fixed fleet (5 per route) and the headway dispatcher that this needs are bui
 
 ## Open questions for the mentor
 
-1. `active_lines` mixes a name and a note in one string (`"16 (detouring)"`). Would a list of objects like `{ "line_name": "16", "is_detouring": true }` be cleaner?
+1. ~~`active_lines` mixes a name and a note in one string (`"16 (detouring)"`). Would a list of objects like `{ "line_name": "16", "is_detouring": true }` be cleaner?~~
+   Decided Dec 22: this repo leaves `"(detouring)"` out of `active_lines`; each arrival and each bus has its own `is_detouring`.
 2. ~~Should deleting a stop that is still in use be refused (`409`), or should it also delete the segments and route entries that use it?~~
    Decided Dec 21: refused (`409`). To take a stop out of service, close it (#18): it is remembered and can be opened again.
 3. ~~Is one shared admin login enough for Basic Auth, or should there be user accounts?~~ Answered Dec 14: user
