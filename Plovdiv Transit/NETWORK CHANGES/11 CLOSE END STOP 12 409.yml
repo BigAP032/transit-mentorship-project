@@ -1,14 +1,14 @@
 info:
-  name: 05 ADD ROAD STOP 1 TO DETOUR
+  name: 11 CLOSE END STOP 12 409
   type: http
-  seq: 5
+  seq: 11
 
 http:
-  method: POST
-  url: http://127.0.0.1:8000/api/segments
+  method: PATCH
+  url: http://127.0.0.1:8000/api/stops/12
   body:
     type: json
-    data: '{ "from_stop_id": 1, "to_stop_id": {{?DetourStopId}}, "base_time_seconds": 40 }'
+    data: '{ "is_closed": true }'
   auth:
     type: basic
     username: "{{?Username}}"

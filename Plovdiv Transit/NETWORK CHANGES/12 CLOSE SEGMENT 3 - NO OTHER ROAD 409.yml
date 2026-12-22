@@ -1,11 +1,11 @@
 info:
-  name: 03 CLOSE STOP 2 - NO DETOUR YET 409
+  name: 12 CLOSE SEGMENT 3 - NO OTHER ROAD 409
   type: http
-  seq: 3
+  seq: 12
 
 http:
   method: PATCH
-  url: http://127.0.0.1:8000/api/stops/2
+  url: http://127.0.0.1:8000/api/segments/3
   body:
     type: json
     data: '{ "is_closed": true }'

@@ -1,11 +1,11 @@
 info:
-  name: 20 DELETE DETOUR STOP
+  name: 09 BOARD AT SIDE STREET
   type: http
-  seq: 20
+  seq: 9
 
 http:
-  method: DELETE
-  url: http://127.0.0.1:8000/api/stops/{{?DetourStopId}}
+  method: GET
+  url: http://127.0.0.1:8000/api/stops/{{?SideStreetId}}
   auth:
     type: basic
     username: "{{?Username}}"

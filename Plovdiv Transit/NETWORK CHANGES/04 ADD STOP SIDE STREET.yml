@@ -1,11 +1,14 @@
 info:
-  name: 18 DELETE ROUTE
+  name: 04 ADD STOP SIDE STREET
   type: http
-  seq: 18
+  seq: 4
 
 http:
-  method: DELETE
-  url: http://127.0.0.1:8000/api/routes/{{?RouteId}}
+  method: POST
+  url: http://127.0.0.1:8000/api/stops
+  body:
+    type: json
+    data: '{ "name": "Side Street" }'
   auth:
     type: basic
     username: "{{?Username}}"

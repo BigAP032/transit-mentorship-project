@@ -1,14 +1,11 @@
 info:
-  name: 11 CLOSE SEGMENT 3 - NO OTHER ROAD 409
+  name: 17 DELETE ROUTE - 409 WHILE A BUS DRIVES IT
   type: http
-  seq: 11
+  seq: 17
 
 http:
-  method: PATCH
-  url: http://127.0.0.1:8000/api/segments/3
-  body:
-    type: json
-    data: '{ "is_closed": true }'
+  method: DELETE
+  url: http://127.0.0.1:8000/api/routes/{{?RouteId}}
   auth:
     type: basic
     username: "{{?Username}}"

@@ -1,11 +1,14 @@
 info:
-  name: 16 DELETE ROUTE - 409 WHILE A BUS DRIVES IT
+  name: 15 ADD ROUTE 99
   type: http
-  seq: 16
+  seq: 15
 
 http:
-  method: DELETE
-  url: http://127.0.0.1:8000/api/routes/{{?RouteId}}
+  method: POST
+  url: http://127.0.0.1:8000/api/routes
+  body:
+    type: json
+    data: '{ "line_name": "99", "stops_there": [1, 2, 3], "stops_back": [3, {{?SideStreetId}}, 1] }'
   auth:
     type: basic
     username: "{{?Username}}"

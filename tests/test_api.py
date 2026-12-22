@@ -213,11 +213,13 @@ def test_list_routes():
 
 def test_get_one_route():
     """GET /api/routes/2 is line 16: 12 stops there, then 12 back on the other side of the street,
-    each in driving order; an unknown id is 404."""
-    response = client.get("/api/routes/2", auth=VIEWER)
+    each in driving order, and no detours; an unknown id is 404."""
+    with TestClient(app) as live:  # the detours come from the running simulation
+        response = live.get("/api/routes/2", auth=VIEWER)
     assert response.status_code == 200
     route = response.json()
     assert (route["route_id"], route["line_name"]) == (2, "16")
+    assert [direction["detours"] for direction in route["directions"]] == [[], []]
     there, back = route["directions"]
     assert (there["direction"], there["towards"], len(there["stops"])) == (1, "Central Railway Station", 12)
     assert there["stops"][:3] == [  # the same as the example in docs/API.md
@@ -535,10 +537,10 @@ YUZHEN_POLAH, CDG_VALENTINA, TRIMONTIUM = 2, 3, 12  # stop ids from app/db/seed.
 CDG_TO_ASEN = 3  # segment 3: CDG Valentina (3) -> Asen Hristoforov St (4), 90 s
 
 
-def add_detour(live, from_stop_id, to_stop_id, seconds):
-    """Adds a stop "Detour" and the roads from_stop -> Detour -> to_stop (seconds each).
+def add_way_round(live, from_stop_id, to_stop_id, seconds):
+    """Adds a stop "Side Street" and the roads from_stop -> Side Street -> to_stop (seconds each).
     Returns (stop ids, segment ids) for delete_rows()."""
-    stop_id = live.post("/api/stops", json={"name": "Detour"}, auth=OPERATOR).json()["id"]
+    stop_id = live.post("/api/stops", json={"name": "Side Street"}, auth=OPERATOR).json()["id"]
     segment_ids = [
         live.post("/api/segments", json={"from_stop_id": a, "to_stop_id": b, "base_time_seconds": seconds},
                   auth=OPERATOR).json()["id"]
@@ -570,37 +572,49 @@ def test_closing_a_stop_with_no_detour_is_refused(monkeypatch):
 
 
 def test_close_a_stop_take_the_detour_and_open_it_again(monkeypatch):
-    """A line 1 bus reaches Asen Hristoforov St (4) in 255 s. With a detour 1 -> Detour -> 3 (40 s each)
-    and Yuzhen Polah (2) closed, it skips stop 2: 15 + 80 + 15 + 90 = 200 s. Stop 2 stays on the
-    route with is_closed: true and has an empty board. Opened again, the bus stops there again: 255 s."""
+    """A line 1 bus reaches Asen Hristoforov St (4) in 255 s. With a road 1 -> Side Street -> 3 (40 s each)
+    and Yuzhen Polah (2) closed, it skips stop 2 and stops at Side Street: 15 + 40 + 15 + 40 + 15 + 90
+    = 215 s. Stop 2 stays on the route with is_closed: true and has an empty board; the route lists
+    the detour. Opened again, the bus stops there again: 255 s."""
     monkeypatch.setattr(clock, "SIMULATION_SPEED", FROZEN)
     stops, segments = [], []
     with TestClient(app) as live:
         try:
             live.post("/api/buses", json={"route_id": 1}, auth=OPERATOR)
             assert board_eta(live, ASEN_HRISTOFOROV) == (255, 0)
-            stops, segments = add_detour(live, 1, CDG_VALENTINA, 40)
+            stops, segments = add_way_round(live, 1, CDG_VALENTINA, 40)
             assert board_eta(live, ASEN_HRISTOFOROV) == (255, 0)  # a new road alone changes nothing
 
             response = live.patch(f"/api/stops/{YUZHEN_POLAH}", json={"is_closed": True}, auth=OPERATOR)
             assert response.status_code == 200
             assert response.json() == {"id": 2, "name": "Yuzhen Polah", "is_closed": True}
-            assert board_eta(live, ASEN_HRISTOFOROV) == (200, 0)
+            assert board_eta(live, ASEN_HRISTOFOROV) == (215, 0)
+            side_street = live.get(f"/api/stops/{stops[0]}", auth=VIEWER).json()
+            assert (side_street["active_lines"], side_street["arrivals"][0]["eta_seconds"]) == (["1", "16"], 55)
             closed_board = live.get(f"/api/stops/{YUZHEN_POLAH}", auth=VIEWER).json()
             assert (closed_board["is_closed"], closed_board["active_lines"], closed_board["arrivals"]) == (True, [], [])
-            route_stops = live.get("/api/routes/1", auth=VIEWER).json()["directions"][0]["stops"]
-            assert route_stops[1] == {"stop_order": 2, "stop_id": 2, "stop_name": "Yuzhen Polah", "is_closed": True}
+            there = live.get("/api/routes/1", auth=VIEWER).json()["directions"][0]
+            assert there["stops"][1] == {"stop_order": 2, "stop_id": 2, "stop_name": "Yuzhen Polah", "is_closed": True}
+            assert there["detours"] == [{
+                "from_stop": {"stop_id": 1, "stop_name": "kv. Yuzhen"},
+                "to_stop": {"stop_id": 3, "stop_name": "CDG Valentina"},
+                "closed_stops": [{"stop_id": 2, "stop_name": "Yuzhen Polah"}],
+                "through_stops": [{"stop_id": stops[0], "stop_name": "Side Street"}],
+                "message": "Detour from kv. Yuzhen to CDG Valentina through stop Side Street",
+            }]
 
-            # The bus really drives the detour: after its 15 s wait it is on the way to stop 3, 80 s.
+            # The bus really drives the detour: after its 15 s wait it is on the way to Side Street, 40 s.
             for _ in range(15):
                 clock.tick()
             bus = live.get("/api/buses/1", auth=VIEWER).json()
             assert (bus["status"], bus["from_stop_name"], bus["to_stop_name"], bus["seconds_left"]) == (
-                "MOVING", "kv. Yuzhen", "CDG Valentina", 80)
+                "MOVING", "kv. Yuzhen", "Side Street", 40)
 
             reopened = live.patch(f"/api/stops/{YUZHEN_POLAH}", json={"is_closed": False}, auth=OPERATOR)
             assert reopened.json()["is_closed"] is False
-            # The bus already on the detour finishes it (80 s), then stops at 3 and 4 as normal.
+            assert live.get("/api/routes/1", auth=VIEWER).json()["directions"][0]["detours"] == []
+            # Side Street is no longer on the line: the bus drives on to stop 3 without stopping there
+            # (40 + 40 = 80 s), then stops at 3 and 4 as normal.
             assert board_eta(live, ASEN_HRISTOFOROV) == (80 + 15 + 90, 0)
             bus = live.get("/api/buses/1", auth=VIEWER).json()
             assert (bus["from_stop_name"], bus["to_stop_name"]) == ("kv. Yuzhen", "CDG Valentina")
@@ -618,7 +632,7 @@ def test_cant_close_a_stop_a_bus_drives_to(monkeypatch):
     stops, segments = [], []
     with TestClient(app) as live:
         try:
-            stops, segments = add_detour(live, 1, CDG_VALENTINA, 40)
+            stops, segments = add_way_round(live, 1, CDG_VALENTINA, 40)
             live.post("/api/buses", json={"route_id": 1}, auth=OPERATOR)
             for _ in range(15):  # the 15 s wait at stop 1 is over: it drives to stop 2
                 clock.tick()
@@ -652,8 +666,8 @@ def test_cant_close_an_end_stop():
 
 def test_close_a_segment_and_open_it_again(monkeypatch):
     """Closing segment 3 (CDG Valentina -> Asen Hristoforov St) with no other road is 409. With a
-    detour 3 -> Detour -> 4 (50 s each) it is 200: both stops stay open, and the bus reaches stop 4
-    in 255 - 90 + 100 = 265 s. Opened again: 255 s."""
+    road 3 -> Side Street -> 4 (50 s each) it is 200: both stops stay open, and the bus stops at
+    Side Street too, so it reaches stop 4 in 255 - 90 + 50 + 15 + 50 = 280 s. Opened again: 255 s."""
     monkeypatch.setattr(clock, "SIMULATION_SPEED", FROZEN)
     stops, segments = [], []
     with TestClient(app) as live:
@@ -665,21 +679,24 @@ def test_close_a_segment_and_open_it_again(monkeypatch):
                                                 "CDG Valentina (3) to Asen Hristoforov St (4)"}
             assert live.get(f"/api/segments/{CDG_TO_ASEN}", auth=VIEWER).json()["is_closed"] is False
 
-            stops, segments = add_detour(live, CDG_VALENTINA, ASEN_HRISTOFOROV, 50)
+            stops, segments = add_way_round(live, CDG_VALENTINA, ASEN_HRISTOFOROV, 50)
             closed = live.patch(f"/api/segments/{CDG_TO_ASEN}", json={"is_closed": True}, auth=OPERATOR)
             assert closed.status_code == 200
             assert closed.json()["is_closed"] is True
-            assert board_eta(live, ASEN_HRISTOFOROV) == (265, 0)
+            assert board_eta(live, ASEN_HRISTOFOROV) == (280, 0)
             assert not live.get(f"/api/stops/{CDG_VALENTINA}", auth=VIEWER).json()["is_closed"]  # the stop stays open
+            detour = live.get("/api/routes/1", auth=VIEWER).json()["directions"][0]["detours"][0]
+            assert (detour["closed_stops"], detour["message"]) == (
+                [], "Detour from CDG Valentina to Asen Hristoforov St through stop Side Street")
 
-            # Open it again and add traffic in the same request: 90 s x 2 = 180 s, but the detour
-            # (100 s) is faster, so the bus takes the detour: 265 s, and 10 s late (base time is 90 s).
+            # Open it again and add traffic in the same request: 90 s x 2 = 180 s. The way round
+            # (100 s) would be faster, but the bus keeps to its own road: 345 s, 90 s late.
             both = live.patch(f"/api/segments/{CDG_TO_ASEN}", json={"is_closed": False, "traffic_multiplier": 2.0},
                               auth=OPERATOR)
             assert (both.json()["is_closed"], both.json()["current_traversal_seconds"]) == (False, 180)
-            assert board_eta(live, ASEN_HRISTOFOROV) == (265, 10)
+            assert board_eta(live, ASEN_HRISTOFOROV) == (345, 90)
             live.patch(f"/api/segments/{CDG_TO_ASEN}", json={"traffic_multiplier": 1.0}, auth=OPERATOR)
-            assert board_eta(live, ASEN_HRISTOFOROV) == (255, 0)  # the direct road again
+            assert board_eta(live, ASEN_HRISTOFOROV) == (255, 0)  # no traffic again
         finally:
             client.patch(f"/api/segments/{CDG_TO_ASEN}", json={"traffic_multiplier": 1.0}, auth=OPERATOR)
             delete_rows(segment_ids=segments, stop_ids=stops)
@@ -701,7 +718,7 @@ def test_delete_a_segment_and_a_stop(monkeypatch):
     stops, segments = [], []
     with TestClient(app) as live:
         try:
-            stops, segments = add_detour(live, 1, CDG_VALENTINA, 40)
+            stops, segments = add_way_round(live, 1, CDG_VALENTINA, 40)
             in_use = live.delete(f"/api/stops/{stops[0]}", auth=OPERATOR)
             assert in_use.status_code == 409
             assert in_use.json() == {"detail": f"Not deleted, because a segment still uses stop {stops[0]}"}
@@ -807,7 +824,7 @@ def test_add_a_route_put_a_bus_on_it_and_delete_it(monkeypatch):
 
 def test_add_a_route_refuses_bad_input(monkeypatch):
     """422: blank or long name, fewer than 2 stops, a stop twice, ends that don't meet, an unknown field.
-    404: an unknown stop. 409: no road between two stops, or a closed end stop. 403: a viewer.
+    404: an unknown stop. 409: no segment from a stop to the next, or a closed end stop. 403: a viewer.
     Nothing is saved."""
     monkeypatch.setattr(clock, "SIMULATION_SPEED", FROZEN)
     stops, segments = [], []
@@ -830,8 +847,11 @@ def test_add_a_route_refuses_bad_input(monkeypatch):
             no_road = live.post("/api/routes", json={**good, "stops_there": [p, stops[3]], "stops_back": [stops[3], p]},
                                 auth=OPERATOR)
             assert no_road.status_code == 409
-            assert no_road.json() == {"detail": f"Not saved, because line 99 would have no road from S ({stops[3]}) "
-                                                f"to P ({p})"}  # the way back is checked first
+            assert no_road.json() == {"detail": f"Not saved, because there is no segment from P ({p}) to S ({stops[3]})"}
+            no_segment = live.post("/api/routes", json={**good, "stops_there": [p, r, q], "stops_back": [q, p]},
+                                   auth=OPERATOR)
+            assert no_segment.json() == {  # R -> P -> Q would be a way, but a line drives its own segments
+                "detail": f"Not saved, because there is no segment from R ({r}) to Q ({q})"}
             live.patch(f"/api/stops/{r}", json={"is_closed": True}, auth=OPERATOR)  # on no route yet: allowed
             closed_end = live.post("/api/routes", json=good, auth=OPERATOR)
             assert closed_end.status_code == 409
@@ -883,8 +903,8 @@ def test_a_closed_stop_is_remembered_and_checked_when_it_opens(monkeypatch):
 
 
 def test_is_detouring_on_the_board_and_the_bus(monkeypatch):
-    """Yuzhen Polah (2) closed, detour 1 -> Detour -> 3. The board at CDG Valentina (3) says line 1 comes
-    by a detour, the board at Asen Hristoforov St (4) says it doesn't (3 -> 4 is direct). The bus says
+    """Yuzhen Polah (2) closed, detour 1 -> Side Street -> 3. The boards at Side Street and CDG Valentina (3)
+    say line 1 comes on a detour, the board at Asen Hristoforov St (4) says it doesn't. The bus says
     true while it drives the detour, still true when stop 2 opens mid-leg, and false once it is at 3."""
     monkeypatch.setattr(clock, "SIMULATION_SPEED", FROZEN)
     stops, segments = [], []
@@ -899,9 +919,10 @@ def test_is_detouring_on_the_board_and_the_bus(monkeypatch):
                 return live.get("/api/buses/1", auth=VIEWER).json()
 
             assert (detouring_at(CDG_VALENTINA), detouring_at(ASEN_HRISTOFOROV)) == (False, False)
-            stops, segments = add_detour(live, 1, CDG_VALENTINA, 40)
+            stops, segments = add_way_round(live, 1, CDG_VALENTINA, 40)
             live.patch(f"/api/stops/{YUZHEN_POLAH}", json={"is_closed": True}, auth=OPERATOR)
-            assert (detouring_at(CDG_VALENTINA), detouring_at(ASEN_HRISTOFOROV)) == (True, False)
+            assert (detouring_at(stops[0]), detouring_at(CDG_VALENTINA), detouring_at(ASEN_HRISTOFOROV)) == (
+                True, True, False)
             assert detouring_at(1) is False  # it stands there
             assert bus()["is_detouring"] is False  # still waiting at stop 1
 
@@ -911,7 +932,7 @@ def test_is_detouring_on_the_board_and_the_bus(monkeypatch):
             assert [b["is_detouring"] for b in live.get("/api/buses", auth=VIEWER).json()] == [True]
 
             live.patch(f"/api/stops/{YUZHEN_POLAH}", json={"is_closed": False}, auth=OPERATOR)
-            assert bus()["is_detouring"] is True  # it is still on the detour it chose
+            assert bus()["is_detouring"] is True  # it drives on to stop 3: still on the detour
             assert detouring_at(CDG_VALENTINA) is True
 
             for _ in range(80):  # it reaches stop 3

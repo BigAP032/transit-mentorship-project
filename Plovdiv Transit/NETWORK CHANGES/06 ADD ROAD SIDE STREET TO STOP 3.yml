@@ -1,5 +1,5 @@
 info:
-  name: 06 ADD ROAD DETOUR TO STOP 3
+  name: 06 ADD ROAD SIDE STREET TO STOP 3
   type: http
   seq: 6
 
@@ -8,7 +8,7 @@ http:
   url: http://127.0.0.1:8000/api/segments
   body:
     type: json
-    data: '{ "from_stop_id": {{?DetourStopId}}, "to_stop_id": 3, "base_time_seconds": 40 }'
+    data: '{ "from_stop_id": {{?SideStreetId}}, "to_stop_id": 3, "base_time_seconds": 40 }'
   auth:
     type: basic
     username: "{{?Username}}"

@@ -12,7 +12,8 @@ A traffic change (#15) reaches the running buses at once. Since Dec 15 every lin
 direction (the way back stops on the other side of the street), and the arrivals board shows the next bus of each line.
 Since Dec 21 the network can be changed over HTTP: every POST and DELETE below is built (🔒), plus closing and opening
 a stop (#18) or a segment (#15). A closed stop or segment is **remembered** (it stays in the database, `is_closed: true`)
-and the buses take the fastest other road until it is opened again. **Every change is checked before it is saved**:
+and the line gets a **detour** until it is opened again: the shortest open road round it, and the buses stop at every
+stop on that road (since Dec 22, evening). A traffic jam never moves a bus off its own road. **Every change is checked before it is saved**:
 if a line would be left with no road between two of its stops, lose an end stop, or a bus is in the way, the answer is
 `409` and nothing changes.
 
@@ -120,13 +121,12 @@ Returns `200 OK`:
 - `delay_seconds`: `max(0, eta_seconds - scheduled_eta_seconds)`. The scheduled time is the same trip with no
   traffic (base times) and 15 s at every route stop, along the route's own stops. So it is the delay **from now on**:
   it does not remember delay the bus built up earlier.
-- `is_detouring`: the bus reaches this stop by another way than the direct segment of its route, because that
-  segment is closed (or a stop on the way is), or so jammed that another way is faster. Worked out with Dijkstra:
-  the fastest path of the leg that ends at this stop is more than the direct segment. For the leg the bus drives
-  now, it is what the bus chose when it left (see #6). A bus standing at this stop: `false`.
+- `is_detouring`: the bus reaches this stop on a detour of its line (#5): this stop is on the detour, or is the stop
+  where it ends. The stop where a detour starts is reached the normal way: `false`. For the leg the bus drives now, it
+  is what the bus knew when it left (see #6). A bus standing at this stop: `false`.
 - `is_closed`: `true` if the stop is closed (#18). A closed stop has no `active_lines` and no `arrivals`.
-- `active_lines`: the lines whose route stops here, sorted like numbers. (The demo build also adds
-  `"<line> (detouring)"` for lines whose buses pass this stop only because of a detour; this repo leaves that out.)
+- `active_lines`: the lines that stop here right now, sorted like numbers, including a line that stops here only
+  because of a detour. (The demo build marks such a line as `"<line> (detouring)"`; this repo leaves that out.)
 - A bus standing at this stop is listed with `eta_seconds: 0`.
 - ETAs cover one whole round trip (there, rest at the end, back): a bus that has just left this stop is listed with
   the time it comes back.
@@ -207,7 +207,8 @@ has 12):
         { "stop_order": 1, "stop_id": 13, "stop_name": "kv. Yuzhen (Last stop)", "is_closed": false },
         { "stop_order": 2, "stop_id": 1, "stop_name": "kv. Yuzhen", "is_closed": false },
         { "stop_order": 3, "stop_id": 2, "stop_name": "Yuzhen Polah", "is_closed": false }
-      ]
+      ],
+      "detours": []
     },
     {
       "direction": -1,
@@ -215,7 +216,8 @@ has 12):
       "stops": [
         { "stop_order": 1, "stop_id": 20, "stop_name": "Central Railway Station", "is_closed": false },
         { "stop_order": 2, "stop_id": 31, "stop_name": "Stomatologichen Fakultet (opposite)", "is_closed": false }
-      ]
+      ],
+      "detours": []
     }
   ]
 }
@@ -224,6 +226,27 @@ has 12):
 - The way back starts at the last stop of the way there and ends at its first stop.
 - A closed stop is still listed, with `"is_closed": true`: the route remembers it, and the buses stop there again once
   it is opened (#18).
+- `detours`: where the line can't drive its own road right now, because a stop (#18) or a segment (#15) on it is
+  closed. Empty when nothing on the line is closed. Example, with Yuzhen Polah (2) closed and a new stop "Side Street"
+  with roads from kv. Yuzhen and to CDG Valentina:
+  ```json
+  "detours": [
+    {
+      "from_stop": { "stop_id": 1, "stop_name": "kv. Yuzhen" },
+      "to_stop": { "stop_id": 3, "stop_name": "CDG Valentina" },
+      "closed_stops": [ { "stop_id": 2, "stop_name": "Yuzhen Polah" } ],
+      "through_stops": [ { "stop_id": 38, "stop_name": "Side Street" } ],
+      "message": "Detour from kv. Yuzhen to CDG Valentina through stop Side Street"
+    }
+  ]
+  ```
+  - `from_stop`, `to_stop`: the open stops of the line where the detour starts and ends.
+  - `closed_stops`: the closed stops of the line it drives round; `[]` if only a segment is closed.
+  - `through_stops`: the stops on the detour, in driving order. The bus **stops at each of them** like at its own
+    stops, and their boards (#2) show the line. `[]` if the detour is one direct road.
+  - `message`: the same in one sentence, for people ("through stop X" / "through stops X, Y"; nothing after
+    `to_stop` on a direct road). Programs should read the fields, not the sentence.
+  - The detour is the shortest open road with **no traffic** (base times), so a jam never moves it.
 - Returns `404` if the route does not exist.
 
 > **Why separate stops for each direction:** a real bus going back stops on the other side of the street, at a
@@ -232,6 +255,12 @@ has 12):
 > not be separate `route_id`s, and a stop should be placed "on the correct side of the street". So here one route
 > has a `direction` column in `route_stops` (1 or -1), and each direction lists its own stops in order.
 > (Sources: gtfs.org Schedule reference, `trips.txt`; Schedule best practices, `route_id` and `stop_lat`/`stop_lon`.)
+
+> **Why detours look like this:** GTFS-Realtime (the live data feed transit apps read) describes a detour by the stop
+> where it starts and the stop where it ends, and its `TripModifications` lists "replacement stops" that "will now be
+> visited by the trip". MobilityData's alert template is "Route {route} is detoured between {start stop} and
+> {end stop}". RFC 9457 (error bodies) says programs "SHOULD NOT parse" the human-readable text, so the same
+> information is in fields too. (Sources: gtfs.org TripModifications; MobilityData service alerts use cases; RFC 9457.)
 
 > **Why:** the path was `/api/routes/{route_id}/stops`. The guidelines organise URIs as collection (`/routes`) and item
 > (`/routes/1`). There was no URI for one route on its own, even though `DELETE /api/routes/{route_id}` (#12) uses it.
@@ -282,10 +311,11 @@ Returns `200 OK`:
 - `AT_STOP`: `current_stop_id` is set, `from_stop_name` is the stop it stands at, `to_stop_name` is the stop of its
   line it drives to next.
 - `seconds_left`: simulated seconds left of the wait (`AT_STOP`) or of the drive (`MOVING`).
-- `is_detouring`: `true` while the bus drives a leg the long way (its fastest path is not the direct segment: a
-  stop or segment on the way is closed, or a jam makes another road faster). Decided when the bus leaves a stop and
-  kept until it arrives, like the leg's time: opening the road again mid-leg doesn't bring it back from the detour,
-  and a jam that comes mid-leg doesn't put it on one. `false` while it stands at a stop.
+- `is_detouring`: `true` while the bus is on a detour of its line (#5): from when it leaves the stop where the detour
+  starts until it reaches the stop where it ends, also while it waits at a stop on the detour. Decided when the bus
+  leaves a stop and kept until it arrives, like the leg's time. If the detour ends while the bus is on it (the closed
+  stop opens again), the bus drives straight on to the detour's last stop without stopping on the way, and is still
+  `true` until it gets there. A traffic jam never makes it `true`: a bus keeps to its own road and is only slower.
 - No shifts yet: a bus drives its line there and back until the server stops. (The demo build has
   `trips_remaining` and `current_segment_id` too; this repo leaves them out for now.)
 
@@ -376,8 +406,8 @@ Returns `201 Created` with the header `Location: /api/segments/40`:
 `DELETE /api/segments/{segment_id}`
 
 Deletes the segment for good, e.g. one added by mistake. For a street closed for a while, close it instead (#15):
-then it is remembered. The segment is removed from the in-memory graph at once, so Dijkstra routes the next buses
-around it. A bus already driving on it finishes it.
+then it is remembered. The segment is removed from the in-memory graph at once. If a line used it, the line gets a
+detour round it (#5), as if it were closed. A bus already driving on it finishes it.
 
 Returns `204 No Content` with an empty body. Returns `404` if the segment does not exist, `409` if a line would be
 left with no road between two of its stops.
@@ -414,7 +444,9 @@ Returns `201 Created` with the header `Location: /api/routes/3` and the route in
 - Returns `404` if any stop id does not exist.
 - Returns `422` if `line_name` is blank or longer than 50 characters, a direction has fewer than 2 stops, a stop
   appears more than once in a direction, the end stops don't meet, or the body has an unknown field.
-- Returns `409` (nothing is saved) if there is no road from a stop to the next one, or an end stop is closed.
+- Returns `409` (nothing is saved) if there is no segment from a stop to the next one, e.g. `{"detail": "Not saved,
+  because there is no segment from kv. Yuzhen (1) to CDG Valentina (3)"}`, or an end stop is closed. A line drives its
+  own segments; a way through other stops is only a detour, for when something on the line is closed.
 
 ### 12. Delete a route
 
@@ -494,7 +526,9 @@ Returns `200 OK` with the updated segment:
 ```
 - Returns `404` if the segment does not exist, `422` if `traffic_multiplier` is outside 0.1-20.0, the body is empty,
   or it has an unknown field (so a typo is not silently ignored).
-- A closed segment stays in the database. Its stops stay open; the buses take the fastest other road between them.
+- A closed segment stays in the database. Its stops stay open; the line gets a detour between them (#5): the shortest
+  open road, and the buses stop at every stop on it.
+- A jam does not move the buses to another road: they keep to their own segment and are only slower.
 - Returns `409` (nothing changes) if closing it would leave a line with no road between two of its stops, e.g.
   `{"detail": "Not saved, because line 1 would have no road from CDG Valentina (3) to Asen Hristoforov St (4)"}`.
 - The database and the in-memory graph change at once. A bus already on the segment keeps the time it started with.
@@ -518,15 +552,19 @@ Returns `200 OK` with the stop: `{ "id": 2, "name": "Yuzhen Polah", "is_closed":
 - A closed stop is **remembered**: it stays in the database and in its routes' stop lists (#5 shows it with
   `"is_closed": true`).
 - The buses neither stop at it nor drive through it: every segment into or out of it counts as closed too (the
-  segments themselves don't change). Each bus takes the fastest other road from the stop before it to the stop after it.
-- `{"is_closed": false}` opens it again: the buses stop there again and take the fastest road to it.
+  segments themselves don't change). The line gets a detour (#5) from the stop before it to the stop after it: the
+  shortest open road (no traffic), and the buses stop at every stop on it.
+- `{"is_closed": false}` opens it again: the detour ends, and the buses drive their own road and stop there again. A
+  bus driving to or waiting at a stop of the detour drives straight on to the detour's last stop.
 - The check runs both ways. Closing or opening is `409` (nothing changes) if:
   - a line would be left with no road between two of its open stops, also a line that only drives through this stop,
     e.g. `{"detail": "Not saved, because line 1 would have no road from kv. Yuzhen (1) to CDG Valentina (3)"}`;
     opening a stop whose roads were deleted meanwhile is refused the same way;
   - it is an end stop of a line (the bus turns there);
   - a bus stands at it or drives to it: `{"detail": "Not saved, because bus 1 stands at or drives to Yuzhen Polah (2)"}`.
-    Try again when the bus has left.
+    Try again when the bus has left;
+  - the detour would pass a stop the line already stops at in that direction (the bus would stop there twice):
+    `{"detail": "Not saved, because line 1 would stop at Asen Hristoforov St (4) twice, on a detour"}`.
 - Returns `404` if the stop does not exist, `422` if the body is not `{"is_closed": true|false}`.
 
 > **Why PATCH and not DELETE:** the stop is not gone, one of its fields changes, and PATCH sends only the fields that
@@ -544,12 +582,12 @@ Returns `200 OK` with the stop: `{ "id": 2, "name": "Yuzhen Polah", "is_closed":
 | Stops of each direction | the way there and the way back have their own stops (the other side of the street); the two end stops are shared |
 | Rest at the end of the line | 60 s, then the bus drives back on the other direction's stops (`direction` flips) |
 | Shift | 10 single trips (5 there + 5 back), then the bus leaves the road |
-| Path between two route stops | Dijkstra on `current_traversal_seconds`; on a tie the path with fewer segments wins |
-| Detour | the chosen path between two route stops is not the direct segment |
+| Road between two route stops | this repo: the segment from one to the next (a line is made of its own segments); a jam only makes it slower. Demo build: Dijkstra on `current_traversal_seconds` |
+| Detour (this repo) | only when a stop or segment on the line is closed: the shortest open road between the two open stops round it (Dijkstra on base times; on a tie the path with fewer segments wins), and the bus stops at every stop on it |
 | No path at all | demo build: the bus waits at its stop and tries again every second. This repo: a change that would leave a line with no path is refused (`409`), so it can't happen |
-| Closed stop (this repo) | stays on its routes; buses neither stop at it nor drive through it (its segments count as closed) |
+| Closed stop (this repo) | stays on its routes; buses neither stop at it nor drive through it (its segments count as closed); the line gets a detour |
 | Closed segment (this repo) | stays in the database; no bus drives on it; a bus already on it finishes it |
-| Checks before a change (this repo) | every line keeps both end stops and a road between each two of its open stops, and no bus stands at or drives to a stop that would close; one change at a time |
+| Checks before a change (this repo) | every line keeps both end stops and a road between each two of its open stops, no detour makes a line stop at a stop twice, and no bus stands at or drives to a stop that would close; one change at a time |
 | Dispatcher | 5 buses per route; 1 bus per route at startup, then 1 more every 120 s until there are 5 |
 
 ## Error responses
@@ -585,6 +623,7 @@ The fixed fleet (5 per route) and the headway dispatcher that this needs are bui
 
 1. ~~`active_lines` mixes a name and a note in one string (`"16 (detouring)"`). Would a list of objects like `{ "line_name": "16", "is_detouring": true }` be cleaner?~~
    Decided Dec 22: this repo leaves `"(detouring)"` out of `active_lines`; each arrival and each bus has its own `is_detouring`.
+   Later on Dec 22: a detour now stops at the stops on its way, and `GET /api/routes/{id}` lists each detour (#5).
 2. ~~Should deleting a stop that is still in use be refused (`409`), or should it also delete the segments and route entries that use it?~~
    Decided Dec 21: refused (`409`). To take a stop out of service, close it (#18): it is remembered and can be opened again.
 3. ~~Is one shared admin login enough for Basic Auth, or should there be user accounts?~~ Answered Dec 14: user

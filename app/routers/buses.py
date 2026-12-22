@@ -34,7 +34,7 @@ def bus_to_dict(bus, network):
         "from_stop_name": network.stop_names[from_stop_id],
         "to_stop_name": network.stop_names[to_stop_id],
         "seconds_left": bus.seconds_left,
-        "is_detouring": bus.leg_is_detour,  # True only while it drives a leg the long way
+        "is_detouring": bus.is_detouring,  # True while it drives a detour or stands at a stop in one
     }
 
 

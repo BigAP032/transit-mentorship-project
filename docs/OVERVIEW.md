@@ -74,7 +74,7 @@ without a server or a database.
 | `app/core/security.py` | login and roles | hashes passwords, adds users, `require_login` (401), `require_operator` (403) | `db/database`, `models` | `main`, `routers/segments`, `routers/buses`, `create_user.py`, tests |
 | `app/schemas/transit.py` | request bodies | `SegmentChange`, `StopChange`, `NewStop`, `NewSegment`, `NewRoute`, `NewBus`: Pydantic checks the JSON and answers 422 if it is wrong | (none) | `routers/*` |
 | `app/services/routing.py` | the graph | `segment_seconds`, `build_graph`, `shortest_path` (Dijkstra) | (none) | `services/simulation`, `routers/segments`, tests |
-| `app/services/simulation.py` | the rules | `Network`, `Bus`, `load_network`, `build_network` (leaves closed things out), `find_cut_off_line` (the check before a change), `move_to_network`, `is_detour`, `arrives_by_detour`, `new_bus`, `step`, `move_bus`, `arrival_times`, `eta_and_delay` | `models`, `services/routing` | `services/clock`, `routers/stops`, `run_simulation.py`, tests |
+| `app/services/simulation.py` | the rules | `Network`, `Detour`, `Bus`, `load_network`, `build_network` (leaves closed things out, adds detours), `find_cut_off_line` (the check before a change), `move_to_network`, `road_seconds`, `arrives_by_detour`, `new_bus`, `step`, `move_bus`, `arrival_times`, `eta_and_delay` | `models`, `services/routing` | `services/clock`, `routers/stops`, `run_simulation.py`, tests |
 | `app/services/clock.py` | the running simulation | the lock, `change_lock`, the shared state, `start_simulation`, `reload_network`, `use_network`, `save_change` (check, swap, save), `add_bus`, `remove_bus`, `snapshot`, `tick`, `run_clock` | `core/config`, `services/simulation` | `main`, `routers/*`, tests |
 | `app/routers/stops.py` | `/api/stops` | list the stops; one stop with its live arrivals board (the next bus of each line, with `towards`); `POST`, `PATCH` (close/open) and `DELETE` a stop (operator) | `db/database`, `models`, `core/security`, `schemas`, `services/clock`, `services/simulation` | `main` |
 | `app/routers/segments.py` | `/api/segments` | list/get segments; `POST`, `PATCH` (traffic, close/open) and `DELETE` a segment (operator) | `db/database`, `models`, `core/security`, `schemas`, `services/clock`, `services/routing` | `main` |
@@ -143,7 +143,7 @@ without a server or a database.
 4. `get_stop` runs on a worker thread. `clock.snapshot()` takes the lock for a moment and returns the
    network and a copy of the bus list. Unknown stop → 404.
 5. For every bus, `eta_and_delay()` (`services/simulation.py`) calls `arrival_times()` twice (with and
-   without traffic), which calls `drive_seconds()` → `shortest_path()` (Dijkstra, `services/routing.py`)
+   without traffic), which calls `road_seconds()` (the segment from one stop of the line to the next)
    for each leg ahead, once round the whole line (there and back).
 6. `leaving_direction()` gives each row its `direction` and `towards`. The arrivals are sorted, soonest
    first, and only the first (next) bus of each line is kept; FastAPI turns the returned dict into JSON
@@ -157,7 +157,7 @@ without a server or a database.
 3. `step()` (`services/simulation.py`) calls `move_bus()` for every bus. `move_bus()` copies the bus and
    counts `seconds_left` down by 1. At 0: a moving bus arrives (`AT_STOP`, waits 15 s, or rests 60 s
    at the end of its line and switches to the other direction's stops); a waiting bus drives off
-   (`MOVING`, the leg's time comes from `drive_seconds()`).
+   (`MOVING`, the leg's time comes from `road_seconds()`).
 4. If anything in the tick throws an error, `run_clock()` logs it and keeps going.
 
 ### 4. A traffic jam: `PATCH /api/segments/3` with `{"traffic_multiplier": 2.5}`
@@ -179,7 +179,10 @@ without a server or a database.
 
 1. The same logins and `save_change()` as journey 4; `StopChange` allows only `is_closed`.
 2. `build_network()` leaves stop 2 out of every route's stop list and leaves out every segment into or
-   out of it, so Dijkstra finds the fastest other road from stop 1 to stop 3.
-3. 409 if there is none, if stop 2 is an end stop, or if a bus stands at or drives to stop 2.
+   out of it. The leg 1 → 3 then has no segment of its own, so it becomes a `Detour`: `shortest_path()`
+   (Dijkstra on base times) finds the shortest open road from stop 1 to stop 3, and the stops on it go into
+   the line's stop list (the bus stops there). `GET /api/routes/1` lists the detour.
+3. 409 if there is none, if stop 2 is an end stop, if the detour would stop at a stop of the line twice,
+   or if a bus stands at or drives to stop 2.
 4. In the database only `stops.is_closed` changes: the route stops and the segments stay, so
    `{"is_closed": false}` brings everything back.

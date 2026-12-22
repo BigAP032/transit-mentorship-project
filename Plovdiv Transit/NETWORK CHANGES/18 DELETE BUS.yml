@@ -1,14 +1,11 @@
 info:
-  name: 04 ADD DETOUR STOP
+  name: 18 DELETE BUS
   type: http
-  seq: 4
+  seq: 18
 
 http:
-  method: POST
-  url: http://127.0.0.1:8000/api/stops
-  body:
-    type: json
-    data: '{ "name": "Detour" }'
+  method: DELETE
+  url: http://127.0.0.1:8000/api/buses/{{?BusId}}
   auth:
     type: basic
     username: "{{?Username}}"

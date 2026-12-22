@@ -1,14 +1,11 @@
 info:
-  name: 14 ADD ROUTE 99
+  name: 19 DELETE ROUTE
   type: http
-  seq: 14
+  seq: 19
 
 http:
-  method: POST
-  url: http://127.0.0.1:8000/api/routes
-  body:
-    type: json
-    data: '{ "line_name": "99", "stops_there": [1, 2, 3], "stops_back": [3, {{?DetourStopId}}, 1] }'
+  method: DELETE
+  url: http://127.0.0.1:8000/api/routes/{{?RouteId}}
   auth:
     type: basic
     username: "{{?Username}}"

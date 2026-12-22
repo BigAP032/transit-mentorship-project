@@ -1,14 +1,14 @@
 info:
-  name: 15 POST BUS ON ROUTE 99
+  name: 10 OPEN STOP 2
   type: http
-  seq: 15
+  seq: 10
 
 http:
-  method: POST
-  url: http://127.0.0.1:8000/api/buses
+  method: PATCH
+  url: http://127.0.0.1:8000/api/stops/2
   body:
     type: json
-    data: '{ "route_id": {{?RouteId}} }'
+    data: '{ "is_closed": false }'
   auth:
     type: basic
     username: "{{?Username}}"

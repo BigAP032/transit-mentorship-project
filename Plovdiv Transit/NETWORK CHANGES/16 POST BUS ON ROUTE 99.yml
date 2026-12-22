@@ -1,14 +1,14 @@
 info:
-  name: 10 CLOSE END STOP 12 409
+  name: 16 POST BUS ON ROUTE 99
   type: http
-  seq: 10
+  seq: 16
 
 http:
-  method: PATCH
-  url: http://127.0.0.1:8000/api/stops/12
+  method: POST
+  url: http://127.0.0.1:8000/api/buses
   body:
     type: json
-    data: '{ "is_closed": true }'
+    data: '{ "route_id": {{?RouteId}} }'
   auth:
     type: basic
     username: "{{?Username}}"

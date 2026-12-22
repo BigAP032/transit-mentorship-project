@@ -5,7 +5,7 @@ runs. The tests use the same functions on a small network made up by hand.
 """
 
 from copy import copy
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 from sqlalchemy import select
 
@@ -25,6 +25,19 @@ class Network:
     stop_names: dict  # {stop_id: name}, every stop, closed ones too
     line_names: dict  # {route_id: line name, e.g. "16"}
     closed_stops: frozenset = frozenset()  # ids of the closed stops (left out of graph and route_stops)
+    detours: dict = field(default_factory=dict)  # {(route_id, direction): [Detour, ...]} in driving order
+    detour_legs: frozenset = frozenset()  # (route_id, direction, from_stop_id, to_stop_id) of every leg on a detour
+
+
+# A detour: the part of a line between two of its open stops where its own road can't be used,
+# because a stop between them is closed or the segment between them is. The bus drives the
+# shortest open road (no traffic) from from_stop to to_stop instead, and stops at every stop on it.
+@dataclass
+class Detour:
+    from_stop_id: int
+    to_stop_id: int
+    closed_stop_ids: list  # the line's closed stops it drives round (none if only a segment is closed)
+    through_stop_ids: list  # the stops on the way, where the bus now stops too (none on a direct road)
 
 
 # One bus. A "leg" is the drive from one stop of its line to the next.
@@ -40,7 +53,7 @@ class Bus:
     leg_seconds: int = 0  # how long the current leg takes, with traffic
     leg_base_seconds: int = 0  # how long the current leg takes with no traffic
     from_stop_id: int | None = None  # the stop it left from (MOVING); kept, as the stop lists can change
-    leg_is_detour: bool = False  # True while it drives a leg the long way (see is_detour)
+    is_detouring: bool = False  # True while it is on a detour: driving a leg of it, or at a stop in it
 
 
 # Copies the network from the database. Called at the start and after every change; in between
@@ -57,7 +70,10 @@ def load_network(session):
 # Makes the network from the rows of the 4 tables (the tests pass rows made by hand).
 # Closed things are left out here, but stay in the database: a closed segment, every segment into
 # or out of a closed stop (so no bus drives through it), and a closed stop from the routes' stop
-# lists (so no bus stops there). Opening them again brings them back, and Dijkstra uses them again.
+# lists (so no bus stops there). Opening them again brings them back.
+# A line normally drives the segment from each of its stops to the next. Where it can't (a stop or
+# segment on the way is closed), it gets a detour: the stops on the shortest open road go into its
+# stop list, so the bus stops there and their boards show the line.
 def build_network(stops, segments, routes, route_stops):
     closed_stops = frozenset(stop.id for stop in stops if stop.is_closed)
     open_segments = [
@@ -66,18 +82,45 @@ def build_network(stops, segments, routes, route_stops):
         and segment.from_stop_id not in closed_stops
         and segment.to_stop_id not in closed_stops
     ]
-    stop_lists = {}
-    in_order = sorted(route_stops, key=lambda row: (row.route_id, row.direction, row.stop_order))
-    for route_stop in in_order:
-        if route_stop.stop_id not in closed_stops:
-            stop_lists.setdefault((route_stop.route_id, route_stop.direction), []).append(route_stop.stop_id)
+    graph = build_graph(open_segments)
+    base_graph = build_graph(open_segments, with_traffic=False)
+
+    # Every stop of each direction, in driving order, closed ones too.
+    line_stops = {}
+    for route_stop in sorted(route_stops, key=lambda row: (row.route_id, row.direction, row.stop_order)):
+        line_stops.setdefault((route_stop.route_id, route_stop.direction), []).append(route_stop.stop_id)
+
+    stop_lists, detours, detour_legs = {}, {}, set()
+    for key, all_stops in line_stops.items():
+        stop_list = []  # the stops the bus really stops at
+        closed_on_the_way = []  # closed stops since the last open one
+        for stop_id in all_stops:
+            if stop_id in closed_stops:
+                closed_on_the_way.append(stop_id)
+                continue
+            if stop_list and (closed_on_the_way or road_seconds(graph, stop_list[-1], stop_id) is None):
+                # Its own road can't be used: take the shortest open road (base times, so a jam
+                # doesn't move the detour). No road at all: find_cut_off_line() refuses the change.
+                path = shortest_path(base_graph, stop_list[-1], stop_id)
+                if path is not None:
+                    path_stops = path[1]  # [from, the stops on the way..., to]
+                    detours.setdefault(key, []).append(
+                        Detour(stop_list[-1], stop_id, closed_on_the_way, path_stops[1:-1]))
+                    detour_legs.update((*key, a, b) for a, b in zip(path_stops, path_stops[1:]))
+                    stop_list += path_stops[1:-1]
+            stop_list.append(stop_id)
+            closed_on_the_way = []
+        stop_lists[key] = stop_list
+
     return Network(
-        graph=build_graph(open_segments),
-        base_graph=build_graph(open_segments, with_traffic=False),
+        graph=graph,
+        base_graph=base_graph,
         route_stops=stop_lists,
         stop_names={stop.id: stop.name for stop in stops},
         line_names={route.id: route.line_name for route in routes},
         closed_stops=closed_stops,
+        detours=detours,
+        detour_legs=frozenset(detour_legs),
     )
 
 
@@ -86,6 +129,8 @@ def build_network(stops, segments, routes, route_stops):
 # 1. Both end stops must be open: the bus turns there (the last stop of one direction is the first
 #    stop of the other), so a line without one can't turn.
 # 2. Every line must still have a road from each of its open stops to the next one.
+# 3. A detour must not pass a stop the same direction already stops at (the bus would stop there
+#    twice, and its place in the stop list would be unclear).
 def find_cut_off_line(network):
     for route_id, line in network.line_names.items():
         there = network.route_stops.get((route_id, 1), [])
@@ -95,11 +140,14 @@ def find_cut_off_line(network):
     for (route_id, direction), stops in network.route_stops.items():
         line = network.line_names[route_id]
         for from_stop_id, to_stop_id in zip(stops, stops[1:]):
-            if shortest_path(network.graph, from_stop_id, to_stop_id) is None:
+            if road_seconds(network.graph, from_stop_id, to_stop_id) is None:
                 return (
                     f"line {line} would have no road from {network.stop_names[from_stop_id]} ({from_stop_id}) "
                     f"to {network.stop_names[to_stop_id]} ({to_stop_id})"
                 )
+        for stop_id in stops:
+            if stops.count(stop_id) > 1:
+                return f"line {line} would stop at {network.stop_names[stop_id]} ({stop_id}) twice, on a detour"
     return None
 
 
@@ -109,16 +157,35 @@ def bus_stop_id(bus, network):
 
 
 # The same bus in a new network: stop_index points into the stop list, and closing or opening a
-# stop shifts the list, so it is looked up again by stop id. Returns None if the bus's stop or
-# route is not in the new network (the change must then be refused).
+# stop shifts the list, so it is looked up again by stop id.
+# If its stop is no longer on the line because a detour ended (e.g. the closed stop opened again),
+# the bus drives on to the next stop of its old list that is still on the line, without stopping
+# on the way (a bus standing at such a stop leaves at once).
+# Returns None if the change must be refused: the line is gone, the bus stands at or drives to a
+# stop that is being closed, or it would have to drive through one.
 def move_to_network(bus, old_network, new_network):
     new_stops = new_network.route_stops.get((bus.route_id, bus.direction))
-    stop_id = bus_stop_id(bus, old_network)
-    if new_stops is None or stop_id not in new_stops:
+    if new_stops is None:
         return None
+    old_stops = old_network.route_stops[(bus.route_id, bus.direction)]
+    stop_id = old_stops[bus.stop_index]
     bus = copy(bus)
-    bus.stop_index = new_stops.index(stop_id)
-    return bus
+    if stop_id in new_stops:
+        bus.stop_index = new_stops.index(stop_id)
+        return bus
+    if bus.status == "AT_STOP":
+        bus.status, bus.from_stop_id = "MOVING", stop_id
+        bus.seconds_left = bus.leg_seconds = bus.leg_base_seconds = 0
+    for from_id, to_id in zip(old_stops[bus.stop_index:], old_stops[bus.stop_index + 1:]):
+        if from_id in new_network.closed_stops:
+            return None
+        bus.seconds_left += road_seconds(old_network.graph, from_id, to_id)
+        bus.leg_seconds += road_seconds(old_network.graph, from_id, to_id)
+        bus.leg_base_seconds += road_seconds(old_network.base_graph, from_id, to_id)
+        if to_id in new_stops:
+            bus.stop_index = new_stops.index(to_id)
+            return bus
+    return None
 
 
 # A new bus at the first stop of its line. It waits there first, like at any stop.
@@ -129,29 +196,26 @@ def new_bus(bus_id, route_id):
     )
 
 
-# Seconds to drive from one stop to another, on the fastest path (Dijkstra).
-def drive_seconds(graph, from_stop_id, to_stop_id):
-    return shortest_path(graph, from_stop_id, to_stop_id)[0]  # [0] = seconds, [1] = the stops
+# Seconds to drive the segment from one stop to the next (the fastest one, if there are two),
+# or None if there is no open segment. A bus keeps to its own road: a jam makes it slower, but it
+# doesn't drive another way.
+def road_seconds(graph, from_stop_id, to_stop_id):
+    times = [seconds for next_id, seconds in graph.get(from_stop_id, []) if next_id == to_stop_id]
+    return min(times) if times else None
 
 
-# True if the fastest path between two stops of a line is not the direct segment, e.g. because
-# a stop or segment on the way is closed, or a jam makes another road faster.
-# shortest_path() gives the stops of the path: [from, to] is the direct segment, more is a detour.
-def is_detour(graph, from_stop_id, to_stop_id):
-    return len(shortest_path(graph, from_stop_id, to_stop_id)[1]) > 2
-
-
-# True if the bus will reach this stop by a detour (for the arrivals board).
-# The current leg uses what the bus chose when it left (the map may have changed since);
-# a later leg is worked out on the map as it is now. A bus standing at the stop: False.
+# True if the bus will reach this stop on a detour (for the arrivals board).
+# The current leg uses what the bus knew when it left (the map may have changed since); a later
+# leg is looked up in the map as it is now. A bus standing at the stop: False.
 def arrives_by_detour(bus, stop_id, network):
     stops = network.route_stops[(bus.route_id, bus.direction)]
     if stops[bus.stop_index] == stop_id:
-        return bus.status == "MOVING" and bus.leg_is_detour
+        return bus.status == "MOVING" and bus.is_detouring
     for direction in (bus.direction, -bus.direction):
         stops = network.route_stops[(bus.route_id, direction)]
         if stop_id in stops[1:]:  # the leg that ends at this stop starts at the stop before it
-            return is_detour(network.graph, stops[stops.index(stop_id) - 1], stop_id)
+            from_stop_id = stops[stops.index(stop_id) - 1]
+            return (bus.route_id, direction, from_stop_id, stop_id) in network.detour_legs
     return False
 
 
@@ -179,10 +243,14 @@ def move_bus(bus, network):
 
     stops = network.route_stops[(bus.route_id, bus.direction)]
     if bus.status == "MOVING":
-        # It has arrived at the stop it was driving to.
+        # It has arrived at the stop it was driving to. It is still on the detour if the next leg
+        # is on it too (a stop in the middle of a detour); at the detour's last stop it is not.
         bus.status = "AT_STOP"
-        bus.leg_is_detour = False
         bus.seconds_left = stop_wait(bus.stop_index, stops)
+        bus.is_detouring = (
+            bus.is_detouring and not is_last_stop(bus.stop_index, stops)
+            and (bus.route_id, bus.direction, stops[bus.stop_index], stops[bus.stop_index + 1]) in network.detour_legs
+        )
         if is_last_stop(bus.stop_index, stops):
             # The end of the line: rest here, then drive back on the other direction's stops.
             # Their first stop is this same end stop.
@@ -196,11 +264,11 @@ def move_bus(bus, network):
         to_stop_id = stops[bus.stop_index]
         bus.status = "MOVING"
         bus.from_stop_id = from_stop_id
-        bus.leg_seconds = drive_seconds(network.graph, from_stop_id, to_stop_id)
-        bus.leg_base_seconds = drive_seconds(network.base_graph, from_stop_id, to_stop_id)
-        # Decided now and kept for the whole leg, like its time: reopening a road mid-leg doesn't
+        bus.leg_seconds = road_seconds(network.graph, from_stop_id, to_stop_id)
+        bus.leg_base_seconds = road_seconds(network.base_graph, from_stop_id, to_stop_id)
+        # Decided now and kept for the whole leg, like its time: reopening a stop mid-leg doesn't
         # bring a bus back from the detour it is already on.
-        bus.leg_is_detour = is_detour(network.graph, from_stop_id, to_stop_id)
+        bus.is_detouring = (bus.route_id, bus.direction, from_stop_id, to_stop_id) in network.detour_legs
         bus.seconds_left = bus.leg_seconds
     return bus
 
@@ -234,9 +302,9 @@ def arrival_times(bus, network, with_traffic=True):
             direction = -direction
             stops = network.route_stops[(bus.route_id, direction)]
             index = 0
-        seconds += drive_seconds(graph, stops[index], stops[index + 1])
+        seconds += road_seconds(graph, stops[index], stops[index + 1])
         index += 1
-        times[stops[index]] = seconds
+        times.setdefault(stops[index], seconds)  # a detour can pass a stop of the other direction: keep the soonest
         seconds += stop_wait(index, stops)
     return times
 
