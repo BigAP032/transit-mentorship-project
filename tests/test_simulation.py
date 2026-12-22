@@ -273,6 +273,18 @@ def test_a_jam_doesnt_change_the_road():
     assert road_seconds(network.graph, 2, 3) == 120
 
 
+def test_two_segments_to_the_next_stop_takes_the_faster_one_now():
+    """Two segments from 2 to 3: segment 2 (60 s) and another one (80 s). The bus takes the faster one
+    with the traffic as it is now: 60 s; with a jam x2 on segment 2 (120 s), the other one: 80 s.
+    Both are its own road (2 -> 3 straight), so it is no detour."""
+    second_road = (9, 2, 3, 80)
+    for traffic, seconds in [({}, 60), ({2: 2.0}, 80)]:
+        network = network_with(extra_roads=[second_road], traffic=traffic)
+        bus = run(new_bus(1, 1), network, 15 + 60 + 15)  # it has just left stop 2
+        assert (stop_of(bus, network), bus.seconds_left, bus.is_detouring) == (3, seconds, False)
+        assert network.detours == {}
+
+
 def test_opening_again_gives_the_line_back():
     """Stop 2 closed and opened again: the bus stops at 2 again and drives 1 -> 2 (60 s), not the detour."""
     closed = network_with(closed_stops={2})
