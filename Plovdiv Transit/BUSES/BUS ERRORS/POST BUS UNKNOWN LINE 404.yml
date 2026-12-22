@@ -1,0 +1,22 @@
+info:
+  name: POST BUS UNKNOWN LINE 404
+  type: http
+  seq: 1
+
+http:
+  method: POST
+  url: http://127.0.0.1:8000/api/buses
+  body:
+    type: json
+    data: '{ "route_id": 99 }'
+  auth:
+    type: basic
+    username: "{{?Username}}"
+    password: "{{?Password}}"
+
+settings:
+  encodeUrl: true
+  timeout: 0
+  followRedirects: true
+  maxRedirects: 5
+  forwardAuthorizationHeader: false

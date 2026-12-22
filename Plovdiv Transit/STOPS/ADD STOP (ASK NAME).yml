@@ -1,0 +1,22 @@
+info:
+  name: ADD STOP (ASK NAME)
+  type: http
+  seq: 3
+
+http:
+  method: POST
+  url: http://127.0.0.1:8000/api/stops
+  body:
+    type: json
+    data: '{ "name": "{{?StopName}}" }'
+  auth:
+    type: basic
+    username: "{{?Username}}"
+    password: "{{?Password}}"
+
+settings:
+  encodeUrl: true
+  timeout: 0
+  followRedirects: true
+  maxRedirects: 5
+  forwardAuthorizationHeader: false

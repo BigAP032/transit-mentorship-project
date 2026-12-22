@@ -1,0 +1,22 @@
+info:
+  name: CLOSE SEGMENT 23 (Billa 2 (opposite) to Makedonia St (opposite))
+  type: http
+  seq: 24
+
+http:
+  method: PATCH
+  url: http://127.0.0.1:8000/api/segments/23
+  body:
+    type: json
+    data: '{ "is_closed": true }'
+  auth:
+    type: basic
+    username: "{{?Username}}"
+    password: "{{?Password}}"
+
+settings:
+  encodeUrl: true
+  timeout: 0
+  followRedirects: true
+  maxRedirects: 5
+  forwardAuthorizationHeader: false

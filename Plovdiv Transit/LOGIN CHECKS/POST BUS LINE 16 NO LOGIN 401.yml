@@ -1,0 +1,22 @@
+info:
+  name: POST BUS LINE 16 NO LOGIN 401
+  type: http
+  seq: 2
+
+http:
+  method: POST
+  url: http://127.0.0.1:8000/api/buses
+  body:
+    type: json
+    data: '{ "route_id": 2 }'
+  auth:
+    type: basic
+    username: ""
+    password: ""
+
+settings:
+  encodeUrl: true
+  timeout: 0
+  followRedirects: true
+  maxRedirects: 5
+  forwardAuthorizationHeader: false

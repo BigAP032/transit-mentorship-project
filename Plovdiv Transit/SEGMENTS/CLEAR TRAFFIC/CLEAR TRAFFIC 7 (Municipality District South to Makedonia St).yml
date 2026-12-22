@@ -1,0 +1,22 @@
+info:
+  name: CLEAR TRAFFIC 7 (Municipality District South to Makedonia St)
+  type: http
+  seq: 8
+
+http:
+  method: PATCH
+  url: http://127.0.0.1:8000/api/segments/7
+  body:
+    type: json
+    data: '{ "traffic_multiplier": 1.0 }'
+  auth:
+    type: basic
+    username: "{{?Username}}"
+    password: "{{?Password}}"
+
+settings:
+  encodeUrl: true
+  timeout: 0
+  followRedirects: true
+  maxRedirects: 5
+  forwardAuthorizationHeader: false

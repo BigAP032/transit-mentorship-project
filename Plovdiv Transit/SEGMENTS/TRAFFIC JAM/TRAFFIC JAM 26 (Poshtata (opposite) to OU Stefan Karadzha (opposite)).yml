@@ -1,0 +1,22 @@
+info:
+  name: TRAFFIC JAM 26 (Poshtata (opposite) to OU Stefan Karadzha (opposite))
+  type: http
+  seq: 27
+
+http:
+  method: PATCH
+  url: http://127.0.0.1:8000/api/segments/26
+  body:
+    type: json
+    data: '{ "traffic_multiplier": 2.5 }'
+  auth:
+    type: basic
+    username: "{{?Username}}"
+    password: "{{?Password}}"
+
+settings:
+  encodeUrl: true
+  timeout: 0
+  followRedirects: true
+  maxRedirects: 5
+  forwardAuthorizationHeader: false

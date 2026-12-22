@@ -1,0 +1,22 @@
+info:
+  name: CLOSE STOP 5 OU Stefan Karadzha
+  type: http
+  seq: 6
+
+http:
+  method: PATCH
+  url: http://127.0.0.1:8000/api/stops/5
+  body:
+    type: json
+    data: '{ "is_closed": true }'
+  auth:
+    type: basic
+    username: "{{?Username}}"
+    password: "{{?Password}}"
+
+settings:
+  encodeUrl: true
+  timeout: 0
+  followRedirects: true
+  maxRedirects: 5
+  forwardAuthorizationHeader: false

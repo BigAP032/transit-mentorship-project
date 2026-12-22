@@ -1,0 +1,22 @@
+info:
+  name: ADD SEGMENT (ASK)
+  type: http
+  seq: 2
+
+http:
+  method: POST
+  url: http://127.0.0.1:8000/api/segments
+  body:
+    type: json
+    data: '{ "from_stop_id": {{?FromStopId}}, "to_stop_id": {{?ToStopId}}, "base_time_seconds": {{?Seconds}} }'
+  auth:
+    type: basic
+    username: "{{?Username}}"
+    password: "{{?Password}}"
+
+settings:
+  encodeUrl: true
+  timeout: 0
+  followRedirects: true
+  maxRedirects: 5
+  forwardAuthorizationHeader: false

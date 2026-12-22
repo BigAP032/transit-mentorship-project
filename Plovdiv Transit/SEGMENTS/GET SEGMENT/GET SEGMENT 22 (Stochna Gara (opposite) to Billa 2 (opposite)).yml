@@ -1,0 +1,19 @@
+info:
+  name: GET SEGMENT 22 (Stochna Gara (opposite) to Billa 2 (opposite))
+  type: http
+  seq: 23
+
+http:
+  method: GET
+  url: http://127.0.0.1:8000/api/segments/22
+  auth:
+    type: basic
+    username: "{{?Username}}"
+    password: "{{?Password}}"
+
+settings:
+  encodeUrl: true
+  timeout: 0
+  followRedirects: true
+  maxRedirects: 5
+  forwardAuthorizationHeader: false

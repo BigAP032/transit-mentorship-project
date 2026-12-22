@@ -1,0 +1,19 @@
+info:
+  name: GET SEGMENT 37 (Verdi (opposite) to Asen Hristoforov St (opposite))
+  type: http
+  seq: 38
+
+http:
+  method: GET
+  url: http://127.0.0.1:8000/api/segments/37
+  auth:
+    type: basic
+    username: "{{?Username}}"
+    password: "{{?Password}}"
+
+settings:
+  encodeUrl: true
+  timeout: 0
+  followRedirects: true
+  maxRedirects: 5
+  forwardAuthorizationHeader: false

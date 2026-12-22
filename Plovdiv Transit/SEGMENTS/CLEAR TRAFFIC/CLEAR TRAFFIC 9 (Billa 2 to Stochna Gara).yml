@@ -1,0 +1,22 @@
+info:
+  name: CLEAR TRAFFIC 9 (Billa 2 to Stochna Gara)
+  type: http
+  seq: 10
+
+http:
+  method: PATCH
+  url: http://127.0.0.1:8000/api/segments/9
+  body:
+    type: json
+    data: '{ "traffic_multiplier": 1.0 }'
+  auth:
+    type: basic
+    username: "{{?Username}}"
+    password: "{{?Password}}"
+
+settings:
+  encodeUrl: true
+  timeout: 0
+  followRedirects: true
+  maxRedirects: 5
+  forwardAuthorizationHeader: false

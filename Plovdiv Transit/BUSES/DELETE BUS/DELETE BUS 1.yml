@@ -1,0 +1,19 @@
+info:
+  name: DELETE BUS 1
+  type: http
+  seq: 2
+
+http:
+  method: DELETE
+  url: http://127.0.0.1:8000/api/buses/1
+  auth:
+    type: basic
+    username: "{{?Username}}"
+    password: "{{?Password}}"
+
+settings:
+  encodeUrl: true
+  timeout: 0
+  followRedirects: true
+  maxRedirects: 5
+  forwardAuthorizationHeader: false

@@ -1,0 +1,22 @@
+info:
+  name: ADD UNKNOWN STOP 404
+  type: http
+  seq: 5
+
+http:
+  method: POST
+  url: http://127.0.0.1:8000/api/segments
+  body:
+    type: json
+    data: '{ "from_stop_id": 1, "to_stop_id": 9999, "base_time_seconds": 60 }'
+  auth:
+    type: basic
+    username: "{{?Username}}"
+    password: "{{?Password}}"
+
+settings:
+  encodeUrl: true
+  timeout: 0
+  followRedirects: true
+  maxRedirects: 5
+  forwardAuthorizationHeader: false

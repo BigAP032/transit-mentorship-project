@@ -1,0 +1,22 @@
+info:
+  name: OPEN STOP 32 Youth Hill (opposite)
+  type: http
+  seq: 33
+
+http:
+  method: PATCH
+  url: http://127.0.0.1:8000/api/stops/32
+  body:
+    type: json
+    data: '{ "is_closed": false }'
+  auth:
+    type: basic
+    username: "{{?Username}}"
+    password: "{{?Password}}"
+
+settings:
+  encodeUrl: true
+  timeout: 0
+  followRedirects: true
+  maxRedirects: 5
+  forwardAuthorizationHeader: false

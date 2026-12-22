@@ -1,0 +1,22 @@
+info:
+  name: ADD ROUTE UNKNOWN STOP 404
+  type: http
+  seq: 2
+
+http:
+  method: POST
+  url: http://127.0.0.1:8000/api/routes
+  body:
+    type: json
+    data: '{ "line_name": "99", "stops_there": [1, 9999, 3], "stops_back": [3, 1] }'
+  auth:
+    type: basic
+    username: "{{?Username}}"
+    password: "{{?Password}}"
+
+settings:
+  encodeUrl: true
+  timeout: 0
+  followRedirects: true
+  maxRedirects: 5
+  forwardAuthorizationHeader: false

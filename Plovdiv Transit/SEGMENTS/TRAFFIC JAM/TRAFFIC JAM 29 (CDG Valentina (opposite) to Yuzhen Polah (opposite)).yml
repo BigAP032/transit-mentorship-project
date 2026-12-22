@@ -1,0 +1,22 @@
+info:
+  name: TRAFFIC JAM 29 (CDG Valentina (opposite) to Yuzhen Polah (opposite))
+  type: http
+  seq: 30
+
+http:
+  method: PATCH
+  url: http://127.0.0.1:8000/api/segments/29
+  body:
+    type: json
+    data: '{ "traffic_multiplier": 2.5 }'
+  auth:
+    type: basic
+    username: "{{?Username}}"
+    password: "{{?Password}}"
+
+settings:
+  encodeUrl: true
+  timeout: 0
+  followRedirects: true
+  maxRedirects: 5
+  forwardAuthorizationHeader: false

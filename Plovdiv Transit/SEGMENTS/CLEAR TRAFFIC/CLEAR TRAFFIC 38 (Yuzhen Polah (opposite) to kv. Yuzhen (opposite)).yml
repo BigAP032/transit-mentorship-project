@@ -1,0 +1,22 @@
+info:
+  name: CLEAR TRAFFIC 38 (Yuzhen Polah (opposite) to kv. Yuzhen (opposite))
+  type: http
+  seq: 39
+
+http:
+  method: PATCH
+  url: http://127.0.0.1:8000/api/segments/38
+  body:
+    type: json
+    data: '{ "traffic_multiplier": 1.0 }'
+  auth:
+    type: basic
+    username: "{{?Username}}"
+    password: "{{?Password}}"
+
+settings:
+  encodeUrl: true
+  timeout: 0
+  followRedirects: true
+  maxRedirects: 5
+  forwardAuthorizationHeader: false

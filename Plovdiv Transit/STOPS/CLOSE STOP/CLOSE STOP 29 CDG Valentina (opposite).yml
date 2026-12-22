@@ -1,0 +1,22 @@
+info:
+  name: CLOSE STOP 29 CDG Valentina (opposite)
+  type: http
+  seq: 30
+
+http:
+  method: PATCH
+  url: http://127.0.0.1:8000/api/stops/29
+  body:
+    type: json
+    data: '{ "is_closed": true }'
+  auth:
+    type: basic
+    username: "{{?Username}}"
+    password: "{{?Password}}"
+
+settings:
+  encodeUrl: true
+  timeout: 0
+  followRedirects: true
+  maxRedirects: 5
+  forwardAuthorizationHeader: false

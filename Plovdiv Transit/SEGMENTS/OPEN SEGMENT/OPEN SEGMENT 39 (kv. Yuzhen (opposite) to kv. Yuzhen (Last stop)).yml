@@ -1,0 +1,22 @@
+info:
+  name: OPEN SEGMENT 39 (kv. Yuzhen (opposite) to kv. Yuzhen (Last stop))
+  type: http
+  seq: 40
+
+http:
+  method: PATCH
+  url: http://127.0.0.1:8000/api/segments/39
+  body:
+    type: json
+    data: '{ "is_closed": false }'
+  auth:
+    type: basic
+    username: "{{?Username}}"
+    password: "{{?Password}}"
+
+settings:
+  encodeUrl: true
+  timeout: 0
+  followRedirects: true
+  maxRedirects: 5
+  forwardAuthorizationHeader: false

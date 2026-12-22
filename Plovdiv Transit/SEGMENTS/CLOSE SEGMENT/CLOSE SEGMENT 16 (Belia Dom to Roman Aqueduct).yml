@@ -1,0 +1,22 @@
+info:
+  name: CLOSE SEGMENT 16 (Belia Dom to Roman Aqueduct)
+  type: http
+  seq: 17
+
+http:
+  method: PATCH
+  url: http://127.0.0.1:8000/api/segments/16
+  body:
+    type: json
+    data: '{ "is_closed": true }'
+  auth:
+    type: basic
+    username: "{{?Username}}"
+    password: "{{?Password}}"
+
+settings:
+  encodeUrl: true
+  timeout: 0
+  followRedirects: true
+  maxRedirects: 5
+  forwardAuthorizationHeader: false
