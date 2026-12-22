@@ -1,11 +1,11 @@
 info:
-  name: 20 DELETE ROAD
+  name: 23 DELETE ROAD SIDE STREET TO STOP 1
   type: http
-  seq: 20
+  seq: 23
 
 http:
   method: DELETE
-  url: "{{baseUrl}}/api/segments/{{?SegmentId}}"
+  url: "{{baseUrl}}/api/segments/{{?Road14Id}}"
   auth: inherit
 
 settings:

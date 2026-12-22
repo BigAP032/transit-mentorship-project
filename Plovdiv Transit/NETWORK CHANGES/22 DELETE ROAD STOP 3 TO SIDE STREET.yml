@@ -1,0 +1,16 @@
+info:
+  name: 22 DELETE ROAD STOP 3 TO SIDE STREET
+  type: http
+  seq: 22
+
+http:
+  method: DELETE
+  url: "{{baseUrl}}/api/segments/{{?Road13Id}}"
+  auth: inherit
+
+settings:
+  encodeUrl: true
+  timeout: 0
+  followRedirects: true
+  maxRedirects: 5
+  forwardAuthorizationHeader: false
