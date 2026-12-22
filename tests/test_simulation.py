@@ -199,6 +199,16 @@ def test_a_direct_road_round_a_closed_stop_is_a_detour_too():
     assert (bus.status, stop_of(bus, network), bus.seconds_left, bus.is_detouring) == ("MOVING", 3, 100, True)
 
 
+def test_a_jam_doesnt_move_the_detour():
+    """Stop 2 closed, two ways round: 1 -> 7 -> 3 (100 s) and a direct road 1 -> 3 (120 s). A jam x2 on
+    1 -> 7 makes that way 150 s, but the detour is chosen with no traffic, so it stays 1 -> 7 -> 3:
+    the bus drives the jammed 1 -> 7 (100 s) and stops at 7."""
+    network = network_with(closed_stops={2}, extra_roads=[(9, 1, 3, 120)], traffic={7: 2.0})
+    assert network.route_stops[(1, 1)] == [1, 7, 3, 4]
+    bus = run(new_bus(1, 1), network, 15)
+    assert (stop_of(bus, network), bus.seconds_left) == (7, 100)
+
+
 def test_closing_a_stop_with_no_other_way_is_refused():
     """Without the detour, closing stop 2 leaves no road from 1 to 3: the check names the line and the stops."""
     network = network_with(closed_stops={2}, with_detour=False)
