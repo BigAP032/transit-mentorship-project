@@ -5,7 +5,7 @@ info:
 
 http:
   method: POST
-  url: http://127.0.0.1:8000/api/buses
+  url: "{{baseUrl}}/api/buses"
   body:
     type: json
     data: '{ "route_id": 2 }'

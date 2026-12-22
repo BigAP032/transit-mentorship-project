@@ -5,11 +5,8 @@ info:
 
 http:
   method: GET
-  url: http://127.0.0.1:8000/api/buses?route_id=1
-  auth:
-    type: basic
-    username: "{{?Username}}"
-    password: "{{?Password}}"
+  url: "{{baseUrl}}/api/buses?route_id=1"
+  auth: inherit
 
 settings:
   encodeUrl: true

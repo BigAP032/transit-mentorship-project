@@ -5,11 +5,14 @@ info:
 
 http:
   method: PATCH
-  url: http://127.0.0.1:8000/api/segments/1
+  url: "{{baseUrl}}/api/segments/1"
   body:
     type: json
     data: '{ "traffic_multiplier": 2.5 }'
-  auth: inherit
+  auth:
+    type: basic
+    username: ""
+    password: ""
 
 settings:
   encodeUrl: true

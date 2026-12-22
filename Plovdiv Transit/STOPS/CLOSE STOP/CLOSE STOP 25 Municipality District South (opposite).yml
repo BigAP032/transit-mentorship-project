@@ -5,14 +5,11 @@ info:
 
 http:
   method: PATCH
-  url: http://127.0.0.1:8000/api/stops/25
+  url: "{{baseUrl}}/api/stops/25"
   body:
     type: json
     data: '{ "is_closed": true }'
-  auth:
-    type: basic
-    username: "{{?Username}}"
-    password: "{{?Password}}"
+  auth: inherit
 
 settings:
   encodeUrl: true

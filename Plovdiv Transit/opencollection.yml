@@ -2,9 +2,15 @@ opencollection: 1.0.0
 
 info:
   name: Plovdiv Transit
+request:
+  auth:
+    type: basic
+    username: "{{username}}"
+    password: "{{password}}"
 bundled: false
 extensions:
   bruno:
+    defaultEnvironment: Local
     ignore:
       - node_modules
       - .git

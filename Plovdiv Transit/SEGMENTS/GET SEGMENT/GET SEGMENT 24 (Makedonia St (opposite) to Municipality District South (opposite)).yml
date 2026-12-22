@@ -5,11 +5,8 @@ info:
 
 http:
   method: GET
-  url: http://127.0.0.1:8000/api/segments/24
-  auth:
-    type: basic
-    username: "{{?Username}}"
-    password: "{{?Password}}"
+  url: "{{baseUrl}}/api/segments/24"
+  auth: inherit
 
 settings:
   encodeUrl: true

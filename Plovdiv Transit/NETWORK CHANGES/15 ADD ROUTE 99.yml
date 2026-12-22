@@ -5,14 +5,11 @@ info:
 
 http:
   method: POST
-  url: http://127.0.0.1:8000/api/routes
+  url: "{{baseUrl}}/api/routes"
   body:
     type: json
     data: '{ "line_name": "99", "stops_there": [1, 2, 3], "stops_back": [3, {{?SideStreetId}}, 1] }'
-  auth:
-    type: basic
-    username: "{{?Username}}"
-    password: "{{?Password}}"
+  auth: inherit
 
 settings:
   encodeUrl: true
